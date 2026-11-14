@@ -23,7 +23,10 @@ Linux 下文是依据上游官方说明给出的**参考步骤，本项目尚未
 - 按顺序逐段执行。报错时先处理，不要继续执行后续步骤；出现图形安装器时，**等待安装完成**再继续。
 - 安装软件可能要求管理员授权；**平时不要用管理员/root 身份运行 Promptor**。
 - 下载需要访问 GitHub、npm、Node.js、Microsoft 等站点。下载失败先检查网络，不要关闭 TLS 校验或换用不明镜像脚本。
+- **使用 VPN/代理时，若浏览器能访问，但 winget、Git 或 npm 在终端下载失败，请开启代理客户端的 TUN Mode（虚拟网卡模式，部分客户端称“增强模式”）后重试。** 仅开启浏览器代理或系统代理不保证终端流量也被接管；按客户端提示启用所需服务/网卡权限，并确认节点和分流规则有效。已经接管终端流量的全隧道 VPN 不必额外开启 TUN；Promptor 本身仍以普通用户运行。
 - 公共仓库的 `git clone` 不需要 GitHub 账号、SSH 密钥，也不需要先设置 `git user.name`。
+
+TUN 模式说明参考：[Clash Verge Rev 项目中的系统代理与 TUN 提示](https://github.com/clash-verge-rev/clash-verge-rev/blob/dev/src/locales/zh/home.json)。具体开关名称和权限要求以所用客户端为准，不需要所有 VPN 都具备同名开关。
 
 ## 2. Windows：从零安装
 
@@ -592,6 +595,7 @@ Windows npm 全局命令位于 `prefix` 目录本身；macOS/Linux 在 `prefix/b
 
 | 现象 | 处理 |
 | --- | --- |
+| winget 下载报 `InternetOpenUrl() failed` / `0x80072efd` | 表示无法连接下载服务器，不能仅凭此判定具体原因。若使用 VPN/代理，先确认客户端已开启 **TUN Mode（虚拟网卡/增强模式）** 或已通过其他方式接管终端流量，检查节点和分流规则，再重试失败命令。也可从软件官网下载官方安装包；后续 Node 许可证文字只是正常提示，不代表安装成功。见 [winget 官方错误说明](https://github.com/microsoft/winget-cli/blob/master/doc/troubleshooting/README.md#common-errors) |
 | `@xterm/addon-serialize` 等依赖找不到 | 停止应用，拉取最新代码，再正常启动，脚本会修复缺失依赖。仍失败则查看 npm 原始错误；必要时在仓库运行 `npm ci --include=dev --no-audit --no-fund`（Windows 用 `npm.cmd`），再启动。不要删除 lock 文件 |
 | `node-pty` / `node-gyp` 构建失败 | 先确认 Node 24 和网络；macOS 确认 Command Line Tools 安装完成，Linux 确认第 4.1 节完成。Windows 若明确提示缺编译工具，按 node-gyp 官方说明安装 Python 和 Visual Studio C++ Build Tools；不用不明“一键修复”脚本 |
 | macOS/Linux 页面打开但终端不可用 | 在启动同一终端检查 `command -v node npm pwsh codex`；缺 `pwsh` 时先装 PowerShell 7，再重启应用 |
