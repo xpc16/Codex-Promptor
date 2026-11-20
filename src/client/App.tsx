@@ -1542,6 +1542,8 @@ function SessionPanel({ bundle, height, reopening, offline, encryptionElsewhere,
   // A terminal has no agent, so everything downstream of one is switched off.
   const isShell = activeProvider === "shell";
   const isE2ee = activeProvider === "e2ee";
+  const visibleDirectory = connected ? session.workingDirectory : cwd;
+  const pathHasBoundaryWhitespace = !isE2ee && Boolean(visibleDirectory && /(^\s|\s[\\/]*$)/u.test(visibleDirectory));
   // A web conversation lives in a browser page, so it needs no project
   // directory; the optional one only resolves relative /attach paths.
   const isWeb = activeProvider === "chatgpt";
@@ -1574,6 +1576,7 @@ function SessionPanel({ bundle, height, reopening, offline, encryptionElsewhere,
       {!isShell && mode === "resume" && <input className="resume-input" value={resumeId} onChange={(event) => setResumeId(event.target.value)} placeholder={t("session.resumePlaceholder")} />}
       <div className="connect-row"><button className="primary connect" disabled={busy || encryptionLocked || offline || (isE2ee ? !e2eeReady : !isShell && !isWeb && !cwd.trim())} onClick={() => void connect()}>{t(busy ? "session.connecting" : "session.confirmOpen")}</button><select value={provider} disabled={busy} onChange={(event) => setProvider(event.target.value as AgentProvider)} aria-label={providerName}><option value="codex">{t("provider.codex")}</option><option value="claude">{t("provider.claude")}</option><option value="cursor">{t("provider.cursor")}</option><option value="chatgpt">{t("provider.chatgpt")}</option><option value="shell">{t("provider.shell")}</option><option value="e2ee">{t("provider.e2ee")}</option></select></div>
     </>}
+    {pathHasBoundaryWhitespace && <small className="field-hint">{t("session.pathWhitespaceHint")}</small>}
     {session.lastError && <div className="inline-error">{i18n.errorText(session.lastError)}</div>}
   </div>;
 }

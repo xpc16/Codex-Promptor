@@ -4129,7 +4129,9 @@ function boundedInteger(value: unknown, min: number, max: number, fallback: numb
 
 async function validWorkingDirectory(value: unknown): Promise<string | null> {
   if (typeof value !== "string" || !value.trim()) return null;
-  const candidate = path.resolve(value.trim());
+  // Whitespace can be part of the directory name. Never fall back to the
+  // trimmed name: it may be an entirely different existing project.
+  const candidate = path.resolve(value);
   try { const stat = await fs.stat(candidate); return stat.isDirectory() ? candidate : null; } catch { return null; }
 }
 

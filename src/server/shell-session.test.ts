@@ -155,6 +155,48 @@ describe("terminal-only conversations", () => {
     }
   });
 
+  it.each([false, true])("preserves a directory's trailing space on connect and reopen (trimmed sibling: %s)", async (withTrimmedSibling) => {
+    const base = path.join(root, `connect-whitespace-${withTrimmedSibling}`);
+    const directory = path.toNamespacedPath(`${base} `);
+    // Win32 normally strips trailing spaces. The extended path lets this test
+    // create the same two distinct names that POSIX supports directly.
+    await mkdir(directory);
+    if (withTrimmedSibling) await mkdir(base);
+    const tab = await app!.promptor.storage.createTab("路径末尾空格");
+    fakePty();
+
+    const opened = await post(`/api/tabs/${tab.id}/session`, { provider: "shell", workingDirectory: directory });
+
+    expect(opened.statusCode).toBe(200);
+    expect(opened.json().data.bundle.tab.session.workingDirectory).toBe(directory);
+    expect(mocks.spawn.mock.calls.at(-1)?.[2]).toMatchObject({ cwd: directory });
+    expect((await post(`/api/tabs/${tab.id}/session/close`)).statusCode).toBe(200);
+    fakePty();
+
+    const reopened = await post(`/api/tabs/${tab.id}/terminal/reopen`);
+
+    expect(reopened.statusCode).toBe(200);
+    expect((await app!.promptor.storage.getTabMeta(tab.id)).session.workingDirectory).toBe(directory);
+    expect(mocks.spawn.mock.calls.at(-1)?.[2]).toMatchObject({ cwd: directory });
+  });
+
+  it("reopens an already saved directory with a trailing space without looking for its trimmed name", async () => {
+    const directory = path.toNamespacedPath(path.join(root, "saved-whitespace "));
+    await mkdir(directory);
+    const tab = await app!.promptor.storage.createTab("已保存路径末尾空格");
+    await app!.promptor.storage.updateTab(tab.id, (current) => ({
+      ...current,
+      session: { ...current.session, provider: "shell", state: "closed", workingDirectory: directory },
+    }));
+    fakePty();
+
+    const reopened = await post(`/api/tabs/${tab.id}/terminal/reopen`);
+
+    expect(reopened.statusCode).toBe(200);
+    expect((await app!.promptor.storage.getTabMeta(tab.id)).session.workingDirectory).toBe(directory);
+    expect(mocks.spawn.mock.calls.at(-1)?.[2]).toMatchObject({ cwd: directory });
+  });
+
   it("refuses the queue and history routes instead of spinning up an App Server", async () => {
     fakePty();
     const tab = await app!.promptor.storage.createTab("终端");

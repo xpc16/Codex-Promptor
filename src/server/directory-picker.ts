@@ -98,8 +98,10 @@ export class NativeDirectoryPickerRunner implements DirectoryPickerRunner {
         if (this.child === child) this.child = null;
         if (error) reject(error);
         else {
-          // osascript appends a newline; spaces can belong to a POSIX path.
-          const selected = macos ? String(stdout).replace(/\r?\n$/, "") : String(stdout).trim();
+          // Windows writes only the path; osascript appends one LF. Any other
+          // whitespace (including a preceding CR or LF) belongs to the path.
+          const output = String(stdout);
+          const selected = macos && output.endsWith("\n") ? output.slice(0, -1) : output;
           resolve(selected || null);
         }
       });

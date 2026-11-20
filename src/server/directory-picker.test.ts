@@ -66,7 +66,7 @@ describe("NativeDirectoryPickerRunner", () => {
   it("opens the macOS picker with an initial path passed as data and preserves path spaces", async () => {
     const initialPath = '/Users/test/中文/"quoted"\nproject';
     const selectedPath = "/Users/test/ leading and trailing ";
-    completeNext(`${selectedPath}\r\n`);
+    completeNext(`${selectedPath}\n`);
 
     await expect(new NativeDirectoryPickerRunner("darwin").run(initialPath)).resolves.toBe(selectedPath);
 
@@ -78,8 +78,22 @@ describe("NativeDirectoryPickerRunner", () => {
     expect(options).toMatchObject({ encoding: "utf8", timeout: 600_000 });
   });
 
+  it.each(["win32", "darwin"] as const)("preserves leading and trailing path spaces on %s", async (platform) => {
+    const selectedPath = " leading and trailing ";
+    completeNext(platform === "darwin" ? `${selectedPath}\n` : selectedPath);
+
+    await expect(new NativeDirectoryPickerRunner(platform).run("initial")).resolves.toBe(selectedPath);
+  });
+
+  it.each(["\n", "\r"])("removes only the osascript-added LF when the path ends with %j", async (ending) => {
+    const selectedPath = `/Users/test/folder${ending}`;
+    completeNext(`${selectedPath}\n`);
+
+    await expect(new NativeDirectoryPickerRunner("darwin").run("/Users/test")).resolves.toBe(selectedPath);
+  });
+
   it("returns null after cancellation and can open another picker", async () => {
-    completeNext("");
+    completeNext("\n");
     completeNext("/Users/test/next/\n");
     const runner = new NativeDirectoryPickerRunner("darwin");
 
@@ -87,6 +101,12 @@ describe("NativeDirectoryPickerRunner", () => {
     await expect(runner.run("/Users/test")).resolves.toBe("/Users/test/next/");
     expect(execFileMock.mock.calls[0][1][1]).toContain("-128");
     expect(execFileMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns null when the Windows dialog is cancelled without output", async () => {
+    completeNext("");
+
+    await expect(new NativeDirectoryPickerRunner("win32").run("C:\\Users\\test")).resolves.toBeNull();
   });
 
   it("rejects execution errors and becomes reusable", async () => {
