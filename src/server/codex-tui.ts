@@ -152,8 +152,8 @@ export class CodexTuiManager extends EventEmitter implements QueueBinding {
     this.expectedResumeId = options.launch.mode === "resume" ? options.launch.sessionId : null;
     this.launchReady = deferred<CodexTuiSessionInfo>();
     await fs.access(options.hookScriptPath);
-    const { node, script } = await resolveHookCommandPaths(options.hookScriptPath, process.execPath);
-    return buildCodexTuiLaunch(options.cwd, options.launch, script, node, options.bypassHookTrust);
+    const hookPaths = await resolveHookCommandPaths(options.hookScriptPath);
+    return buildCodexTuiLaunch(options.cwd, options.launch, hookPaths, options.bypassHookTrust);
   }
 
 /**
@@ -682,50 +682,67 @@ export class CodexTuiPool extends EventEmitter {
   async stopAll(): Promise<void> { await Promise.all([...this.managers.keys()].map((tabId) => this.stop(tabId))); }
 }
 
-/**
- * A path Codex's hook runner can actually execute.
- *
- * Codex splits a hook command on whitespace and does not honour quotes.
- * Measured on 0.147.0: the same executable runs when written bare and reports
- * `hook: SessionStart Failed` when wrapped in quotes, because the quote
- * characters become part of the program name. So the command may contain no
- * whitespace anywhere, and quoting cannot rescue a path that does. On Windows
- * the 8.3 short path is a space-free alias for the same file, which is what
- * makes `C:\Program Files\nodejs\node.exe` expressible at all.
- */
+// Older Codex runners split commands on whitespace without unquoting them.
+// Prefer the direct command (and its existing hook trust identity) where possible.
+type CodexHookPaths = { node: string; script: string; powershell?: string };
+
+function windowsPowerShellPath(): string {
+  const root = process.env.SystemRoot;
+  if (!root || !path.win32.isAbsolute(root)) throw new Error("CODEX_HOOK_POWERSHELL_UNAVAILABLE");
+  return path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
+function bareHookPath(value: string): boolean {
+  return !!value && !/\s/u.test(value) && (process.platform !== "win32" || !/[&|<>^%!"'`$;()]/u.test(value));
+}
+
 export async function spaceFreePath(value: string): Promise<string | null> {
-  if (!/\s/u.test(value)) return value;
+  if (bareHookPath(value)) return value;
   if (process.platform !== "win32") return null;
   try {
-    const script = `(New-Object -ComObject Scripting.FileSystemObject).GetFile('${value.replace(/'/g, "''")}').ShortPath`;
-    const result = await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true });
-    const short = String(result.stdout).trim();
-    return short && !/\s/u.test(short) ? short : null;
+    const script = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);" +
+      "(New-Object -ComObject Scripting.FileSystemObject).GetFile($env:PROMPTOR_SHORT_PATH_INPUT).ShortPath";
+    const result = await execFileAsync(windowsPowerShellPath(), ["-NoProfile", "-NonInteractive", "-Command", script], {
+      windowsHide: true, env: { ...process.env, PROMPTOR_SHORT_PATH_INPUT: value },
+    });
+    const short = result.stdout.trim();
+    return bareHookPath(short) ? short : null;
   } catch {
-    // 8.3 name creation can be disabled per volume; there is no other alias.
     return null;
   }
 }
 
-/** Both halves of the hook command, in a form Codex can run. */
-export async function resolveHookCommandPaths(hookScriptPath: string, nodePath = process.execPath): Promise<{ node: string; script: string }> {
-  const [node, script] = await Promise.all([spaceFreePath(nodePath), spaceFreePath(hookScriptPath)]);
-  // Better a named failure than a hook that is silently never runnable: without
-  // it the only symptom is SessionStart never arriving, thirty seconds later.
-  if (!node) throw new Error(`CODEX_HOOK_PATH_HAS_SPACES:${nodePath}`);
-  if (!script) throw new Error(`CODEX_HOOK_PATH_HAS_SPACES:${hookScriptPath}`);
-  return { node, script };
+export async function resolveHookCommandPaths(
+  hookScriptPath: string, nodePath = process.execPath, shortPath = spaceFreePath,
+): Promise<CodexHookPaths> {
+  const scriptPath = path.resolve(hookScriptPath); // Hooks run in the user's chosen cwd.
+  const [node, script] = await Promise.all([shortPath(nodePath), shortPath(scriptPath)]);
+  if (node && script) return { node, script };
+  if (process.platform !== "win32") throw new Error(`CODEX_HOOK_PATH_HAS_SPACES:${node ? scriptPath : nodePath}`);
+
+  // The volume need not support 8.3. Launch the system interpreter by absolute
+  // path; never search the conversation's working directory for node or a shell.
+  const systemShell = windowsPowerShellPath();
+  const powershell = bareHookPath(systemShell) ? systemShell : await shortPath(systemShell);
+  if (!powershell) throw new Error("CODEX_HOOK_POWERSHELL_UNAVAILABLE");
+  try { await fs.access(powershell); } catch { throw new Error("CODEX_HOOK_POWERSHELL_UNAVAILABLE"); }
+  return { node: nodePath, script: scriptPath, powershell };
 }
 
-export function buildCodexHookOverride(hookScriptPath: string, nodePath = process.execPath): string {
+export function buildCodexHookOverride({ node, script, powershell }: CodexHookPaths): string {
   const events = ["SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PreCompact", "PostCompact"];
-  for (const value of [nodePath, hookScriptPath]) {
-    if (/\s/u.test(value)) throw new Error(`CODEX_HOOK_PATH_HAS_SPACES:${value}`);
-  }
+  // Encode paths as data, not PowerShell syntax. Bind the actual absolute paths
+  // to the trusted hook command, without including a hook URL or a lease secret.
+  const psPath = (p: string) => `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(p, "utf8").toString("base64")}')))`;
+  const psInvoke = powershell && `$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';& ${psPath(node)} ${psPath(script)}`;
   const fields = events.map((event) => {
-    // Deliberately unquoted: see spaceFreePath. Both halves are whitespace-free
-    // by the check above, so splitting on whitespace yields the right argv.
-    const command = `${nodePath} ${hookScriptPath} ${event}`;
+    let command = `${node} ${script} ${event}`;
+    if (psInvoke) {
+      const invoke = `${psInvoke} ${event};exit $LASTEXITCODE`;
+      // Do not pipe stdin via PowerShell: node must receive Codex's original
+      // UTF-8 JSON stream. EncodedCommand itself expects UTF-16LE on Windows.
+      command = `${powershell} -NoLogo -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand ${Buffer.from(invoke, "utf16le").toString("base64")}`;
+    }
     return `${event}=[{hooks=[{type="command",command=${tomlString(command)},timeout=10}]}]`;
   });
   return `hooks={${fields.join(",")}}`;
@@ -734,12 +751,11 @@ export function buildCodexHookOverride(hookScriptPath: string, nodePath = proces
 export function buildCodexTuiLaunch(
   cwd: string,
   launch: CodexTuiLaunch,
-  hookScriptPath: string,
-  nodePath = process.execPath,
+  hookPaths: CodexHookPaths,
   bypassHookTrust = false,
 ): AgentProcessLaunch {
   const args = launch.mode === "resume" ? ["resume", launch.sessionId] : [];
-  args.push("--no-alt-screen", "-C", cwd, "-c", "check_for_update_on_startup=false", "-c", "tui.raw_output_mode=true", "-c", buildCodexHookOverride(hookScriptPath, nodePath));
+  args.push("--no-alt-screen", "-C", cwd, "-c", "check_for_update_on_startup=false", "-c", "tui.raw_output_mode=true", "-c", buildCodexHookOverride(hookPaths));
   if (bypassHookTrust) args.push("--dangerously-bypass-hook-trust");
   return { executable: "codex", args };
 }
@@ -979,9 +995,12 @@ export function codexHookFailureText(message: string): string | null {
   if (message.trim() === "CODEX_HOOK_TRUST_REQUIRED") {
     return "Codex 正在终端里请求信任本应用的钩子。请在下方终端选择「Trust all and continue」，然后重新打开该对话。";
   }
+  if (message.trim() === "CODEX_HOOK_POWERSHELL_UNAVAILABLE") {
+    return "Codex 钩子无法启动系统自带的 Windows PowerShell。请检查 Windows PowerShell 是否可用，然后重启 Promptor。";
+  }
   const spaces = /CODEX_HOOK_PATH_HAS_SPACES:(.*)$/.exec(message);
   if (spaces) {
-    return `钩子命令里的路径含空格，而 Codex 会按空格拆分命令且不识别引号：${spaces[1].trim()}。请把 Node 或本应用安装到不含空格的路径，或启用该盘符的 8.3 短路径。`;
+    return `Codex 钩子无法使用含空格的路径：${spaces[1].trim()}。请使用不含空格的 Node 或应用路径。`;
   }
   if (message.trim() === "CODEX_TUI_START_TIMEOUT") {
     return "Codex 终端启动后一直没有进入可输入状态。请查看下方终端里 Codex 的输出。";

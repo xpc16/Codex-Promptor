@@ -1,5 +1,7 @@
 import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { promises as fs } from "node:fs";
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -162,7 +164,8 @@ describe("Codex native PTY/hooks provider", () => {
   it("builds per-run hooks and keeps every Codex argument in an argv slot", () => {
     const hookPath = "D:\\promptor\\scripts\\codex-hook.mjs";
     const nodePath = "C:\\PROGRA~1\\nodejs\\node.exe";
-    const override = buildCodexHookOverride(hookPath, nodePath);
+    const commandPaths = { node: nodePath, script: hookPath };
+    const override = buildCodexHookOverride(commandPaths);
     expect(override).toContain("SessionStart=[{hooks=[{");
     expect(override).toContain("UserPromptSubmit=[{hooks=[{");
     expect(override).toContain("PostCompact=[{hooks=[{");
@@ -175,8 +178,7 @@ describe("Codex native PTY/hooks provider", () => {
     const launch = buildCodexTuiLaunch(
       "D:\\work dir",
       { mode: "resume", sessionId: "00000000-0000-4000-8000-000000000001" },
-      hookPath,
-      nodePath,
+      commandPaths,
     );
     expect(launch.executable).toBe("codex");
     expect(launch.args.slice(0, 2)).toEqual(["resume", "00000000-0000-4000-8000-000000000001"]);
@@ -271,29 +273,108 @@ describe("Codex native PTY/hooks provider", () => {
 });
 
 describe("hook commands Codex can actually run", () => {
-  it("refuses a path with a space rather than emitting a command that cannot run", () => {
-    // Quoting does not rescue it -- quotes become part of the program name --
-    // so a spaced path has no representation here at all. Failing by name beats
-    // a hook that is silently never invoked, whose only symptom is SessionStart
-    // never arriving thirty seconds later.
-    expect(() => buildCodexHookOverride("D:\\p\\hook.mjs", "C:\\Program Files\\nodejs\\node.exe"))
-      .toThrow("CODEX_HOOK_PATH_HAS_SPACES:C:" + String.fromCharCode(92) + "Program Files" + String.fromCharCode(92) + "nodejs" + String.fromCharCode(92) + "node.exe");
-    expect(() => buildCodexHookOverride("D:\\Promptor dir\\hook.mjs", "C:\\node.exe"))
-      .toThrow("CODEX_HOOK_PATH_HAS_SPACES");
+  it("keeps simple executable and script paths direct", async () => {
+    const node = process.platform === "win32" ? "C:\\PROGRA~1\\nodejs\\node.exe" : "/usr/bin/node";
+    const script = process.platform === "win32" ? "D:\\app\\hook.mjs" : "/app/hook.mjs";
+    await expect(spaceFreePath(node)).resolves.toBe(node);
+    await expect(resolveHookCommandPaths(script, node)).resolves.toEqual({ node, script });
   });
 
-  it("passes a path through untouched when it has no whitespace", async () => {
-    await expect(spaceFreePath("C:\\PROGRA~1\\nodejs\\node.exe")).resolves.toBe("C:\\PROGRA~1\\nodejs\\node.exe");
+  it.skipIf(process.platform === "win32")("still diagnoses unsupported spaced paths on other platforms", async () => {
+    await expect(resolveHookCommandPaths("/tmp/a b/hook.mjs", "/usr/bin/node")).rejects.toThrow("CODEX_HOOK_PATH_HAS_SPACES");
   });
 
-  it("resolves the real Node path into something runnable", async () => {
-    // process.execPath is "C:\\Program Files\\nodejs\\node.exe" on this
-    // machine, which is exactly the case that used to produce a dead hook.
-    const resolved = await resolveHookCommandPaths(process.execPath, process.execPath).catch(() => null);
-    if (!resolved) return; // 8.3 names can be disabled per volume; nothing to assert
-    expect(resolved.node).not.toMatch(/\s/u);
-    expect(resolved.script).not.toMatch(/\s/u);
+  it.runIf(process.platform === "win32").each([
+    ["D:\\Program Files\\nodejs\\node.exe", "D:\\Tools\\codex_promptor\\scripts\\codex-hook.mjs"],
+    ["C:\\nodejs\\node.exe", "D:\\My Tools\\codex_promptor\\scripts\\codex-hook.mjs"],
+  ])("selects a trusted launcher when just one path has no usable alias: %s, %s", async (node, script) => {
+    const paths = await resolveHookCommandPaths(script, node, async value => /\s/u.test(value) ? null : value);
+    expect(paths).toMatchObject({ node, script });
+    expect(path.isAbsolute(paths.powershell!)).toBe(true);
   });
+
+  it.runIf(process.platform === "win32")("diagnoses an unavailable system PowerShell instead of searching the working directory", async () => {
+    vi.stubEnv("SystemRoot", "");
+    try {
+      await expect(resolveHookCommandPaths("D:\\app\\hook.mjs", "D:\\Program Files\\node.exe", async () => null))
+        .rejects.toThrow("CODEX_HOOK_POWERSHELL_UNAVAILABLE");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it.runIf(process.platform === "win32")("runs new and resumed session hooks with spaced paths and no 8.3 aliases", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "promptor-hook-no83-"));
+    const nodeDir = path.join(root, "Program Files");
+    const project = path.join(root, "Promptor's 中文 & test");
+    const cwd = path.join(root, "unrelated working directory");
+    const script = path.join(project, "codex-hook.mjs");
+    const seen: Array<{ auth?: string; method?: string; url?: string; text: string }> = [];
+    const server = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      seen.push({ auth: request.headers.authorization, method: request.method, url: request.url, text: Buffer.concat(chunks).toString("utf8") });
+      response.writeHead(204).end();
+    });
+    let junction = false;
+    try {
+      // A directory junction gives the real node.exe a spaced name without
+      // copying it, requiring symlink privileges, or changing NTFS settings.
+      await fs.symlink(path.dirname(process.execPath), nodeDir, "junction");
+      junction = true;
+      await fs.mkdir(project);
+      await fs.mkdir(cwd);
+      await fs.copyFile(new URL("../../scripts/codex-hook.mjs", import.meta.url), script);
+      const node = path.join(nodeDir, path.basename(process.execPath));
+      const shortPath = async (value: string) => /\s/u.test(value) ? null : value;
+      const paths = await resolveHookCommandPaths(script, node, shortPath);
+      expect(paths.powershell).toBeTruthy();
+      await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Test hook has no loopback port");
+      const env = {
+        ...process.env,
+        CODEX_PROMPTOR_CODEX_HOOK_URL: "http://127.0.0.1:" + address.port + "/hook/test",
+        CODEX_PROMPTOR_HOOK_SECRET: "regression-test-only",
+      };
+      const body = { session_id: "test-session", prompt: "第一行\n带引号的 \"文本\" & end", cwd };
+      // Read actual commands from both launch modes and run them the way the
+      // affected Codex hooks do: whitespace split, no shell interpreting quotes.
+      for (const [mode, event] of [["new", "SessionStart"], ["resume", "Stop"]] as const) {
+        const launch = buildCodexTuiLaunch(cwd, mode === "new" ? { mode } : { mode, sessionId: body.session_id }, paths);
+        expect(launch.args).not.toContain("--dangerously-bypass-hook-trust");
+        const prefix = event + '=[{hooks=[{type="command",command=';
+        const json = launch.args.at(-1)?.split(prefix)[1]?.split(",timeout=")[0];
+        if (!json) throw new Error("Missing command for " + event);
+        const [exe, ...args] = (JSON.parse(json) as string).split(/\s+/u);
+        await new Promise<void>((resolve, reject) => {
+          const child = execFile(exe, args, { cwd, env, windowsHide: true, timeout: 10_000 }, (err, stdout, stderr) => {
+            if (err) return reject(err);
+            if (stdout || stderr) return reject(new Error("Hook was not silent: " + stdout + stderr));
+            resolve();
+          });
+          child.stdin!.end(JSON.stringify(body));
+        });
+        const received = seen.at(-1);
+        expect(received).toMatchObject({ auth: "Bearer regression-test-only", method: "POST", url: "/hook/test" });
+        expect(JSON.parse(received!.text)).toEqual({ ...body, hook_event_name: event });
+        if (event === "Stop") {
+          // Make the real node child exit before the bridge runs; the wrapper
+          // must return that exact code rather than reporting success to Codex.
+          const exitCode = await new Promise<number | string | undefined>((resolve) => {
+            execFile(exe, args, {
+              cwd, windowsHide: true, timeout: 10_000,
+              env: { ...env, NODE_OPTIONS: "--import=data:text/javascript,process.exit(37)" },
+            }, err => resolve(err?.code ?? undefined)).stdin!.end();
+          });
+          expect(exitCode).toBe(37);
+        }
+      }
+      expect(seen).toHaveLength(2);
+    } finally {
+      if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (junction) await fs.unlink(nodeDir);
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 describe("the questions Codex asks before a session exists", () => {
@@ -422,6 +503,7 @@ describe("the questions Codex asks before a session exists", () => {
     expect(codexStartupQuestionFrom("CODEX_STARTUP_QUESTION_UNANSWERED:Hooks need review")).toBe("Hooks need review");
     expect(codexStartupQuestionFrom("CODEX_HOOK_TRUST_REQUIRED")).toBeNull();
     expect(codexHookFailureText("CODEX_HOOK_PATH_HAS_SPACES:C:/Program Files/node.exe")).toContain("空格");
+    expect(codexHookFailureText("CODEX_HOOK_POWERSHELL_UNAVAILABLE")).toContain("Windows PowerShell");
     expect(codexHookFailureText("CODEX_TUI_LAUNCH_NOT_PREPARED")).toBeNull();
   });
 });

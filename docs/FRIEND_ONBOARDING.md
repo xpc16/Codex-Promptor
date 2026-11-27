@@ -600,6 +600,7 @@ Windows npm 全局命令位于 `prefix` 目录本身；macOS/Linux 在 `prefix/b
 | `node-pty` / `node-gyp` 构建失败 | 先确认 Node 24 和网络；macOS 确认 Command Line Tools 安装完成，Linux 确认第 4.1 节完成。Windows 若明确提示缺编译工具，按 node-gyp 官方说明安装 Python 和 Visual Studio C++ Build Tools；不用不明“一键修复”脚本 |
 | macOS/Linux 页面打开但终端不可用 | 在启动同一终端检查 `command -v node npm pwsh codex`；缺 `pwsh` 时先装 PowerShell 7，再重启应用 |
 | `CODEX_NATIVE_EXECUTABLE_NOT_FOUND` | 先独立验证 `codex --version`（Windows 用 `codex.cmd`），确认装在运行服务的同一用户下，再重启 Promptor。看历史不需要 CLI，执行需要 |
+| Windows 新建或恢复 Codex 对话报 `CODEX_HOOK_PATH_HAS_SPACES` | 先停止旧 Promptor 后端，在安装目录执行 `git pull --ff-only origin main`，再按第 6.1 节启动。新版支持 Node 或 Promptor 位于含空格路径，即使没有可用的 8.3 短名也不必迁移安装目录；此时需要系统自带的 Windows PowerShell。 |
 | Codex 报 `account/read ... workspace routing discovery timed out` | 这是 Codex 登录/账号路由初始化失败，不是 prompt 语法错误。停止失败连接，在独立终端运行 Codex 复测；检查网络、代理和登录，稍后重开。CLI 单独也失败时保留版本及错误，不要反复新建或删除全部历史 |
 | `4317` 被占用 / `EADDRINUSE` | 检查是否已有 Promptor 实例，使用原实例或正常停止它；不要结束系统内所有 Node 进程 |
 | 本机打不开网页 | 查看启动终端或 `logs/promptor.log` 的原始错误。Windows 保持启动窗口，macOS/Linux 重新运行 `./start.sh`；仅刷新网页不会启动后端 |
