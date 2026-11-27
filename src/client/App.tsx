@@ -67,7 +67,7 @@ import {
 import { api, jsonBody, promptorToken as token } from "./api-client.js";
 import { downloadConversationMarkdown } from "./conversation-export.js";
 import { MarkdownView, preloadMarkdownView } from "./markdown-view.js";
-import { DocumentView, useDocumentViewer, type DocumentOpenIntent } from "./document-viewer.js";
+import { DocumentView, useDocumentContent, useDocumentViewer, type DocumentOpenIntent } from "./document-viewer.js";
 import { documentTransportFor } from "./document-loader.js";
 import { DeviceContext, deviceFor, homeDevice, setHomeDeviceId, splitTabKey, useDevice, type Device } from "./device.js";
 import { RemoteDeviceSync, initialRemoteState, unlockWithPassphrase, type RemoteDeviceState } from "./remote-device.js";
@@ -632,6 +632,11 @@ export function App() {
   // from the bar at the bottom. The attribute drives the layout and is inert
   // above the CSS breakpoint.
   const [mobilePane, setMobilePane] = useState<MobilePane>("console");
+  const revealDocumentPane = useCallback(() => {
+    // Match the layout, not the device or the connection. Only a paged layout
+    // hides the viewer, and a later network reply must never steal navigation.
+    if (window.matchMedia("(max-width: 640px)").matches) setMobilePane("terminal");
+  }, []);
   // Picking a conversation from the console is a request to go read it, so the
   // phone follows the tap to the conversation page instead of staying on a
   // list whose selection just moved off-screen.
@@ -801,7 +806,7 @@ export function App() {
         const remote = device.home ? null : remoteStates[device.id];
         const app = device.home ? service : remote?.app;
         const online = device.home || Boolean(devicesListed.find((entry) => entry.id === device.id)?.online);
-        return <DeviceContext.Provider key={key} value={device}><TabView tab={tab} active={key === selectedId} offline={!online} refreshNonce={viewRefreshNonces[key] ?? 0} theme={index.ui.theme} projectionSupported={app?.terminal?.modes?.includes?.("projection") !== false} codexNativeTui={app?.codexConnectionMode === "pty-hooks"} encryptionTabId={device.home ? encryptionTabId : remote?.index?.tabs.find((entry) => entry.session.provider === "e2ee" && entry.session.state === "ready")?.id ?? null} onBundleChanged={device.home ? applyTabBundle : remoteBundleHandler(device.id)} onError={setError} onNotice={setNotice} /></DeviceContext.Provider>;
+        return <DeviceContext.Provider key={key} value={device}><TabView tab={tab} onRevealDocumentPane={revealDocumentPane} active={key === selectedId} offline={!online} refreshNonce={viewRefreshNonces[key] ?? 0} theme={index.ui.theme} projectionSupported={app?.terminal?.modes?.includes?.("projection") !== false} codexNativeTui={app?.codexConnectionMode === "pty-hooks"} encryptionTabId={device.home ? encryptionTabId : remote?.index?.tabs.find((entry) => entry.session.provider === "e2ee" && entry.session.state === "ready")?.id ?? null} onBundleChanged={device.home ? applyTabBundle : remoteBundleHandler(device.id)} onError={setError} onNotice={setNotice} /></DeviceContext.Provider>;
       })}
       {!selected && <Welcome onCreate={() => void createTab()} />}
     </main>
@@ -1171,7 +1176,7 @@ function LoadEarlier({ shown, busy, label, busyLabel, onReveal }: { shown: boole
   return <button type="button" className="load-earlier" disabled={busy} onClick={onReveal}>{busy ? busyLabel : label}</button>;
 }
 
-function TabView({ tab, active, offline = false, refreshNonce, theme, projectionSupported, codexNativeTui, encryptionTabId, onBundleChanged, onError, onNotice }: { tab: TabMeta; active: boolean; offline?: boolean; refreshNonce: number; theme: "light" | "dark"; projectionSupported: boolean; codexNativeTui: boolean; encryptionTabId: string | null; onBundleChanged: (bundle: TabBundle) => void; onError: (error: unknown) => void; onNotice: (message: string) => void }) {
+function TabView({ tab, active, offline = false, refreshNonce, theme, projectionSupported, codexNativeTui, encryptionTabId, onRevealDocumentPane, onBundleChanged, onError, onNotice }: { tab: TabMeta; active: boolean; offline?: boolean; refreshNonce: number; theme: "light" | "dark"; projectionSupported: boolean; codexNativeTui: boolean; encryptionTabId: string | null; onRevealDocumentPane: () => void; onBundleChanged: (bundle: TabBundle) => void; onError: (error: unknown) => void; onNotice: (message: string) => void }) {
   // The machine that owns this conversation; every call below goes there.
   const device = useDevice();
   const { api } = device;
@@ -1432,6 +1437,7 @@ function TabView({ tab, active, offline = false, refreshNonce, theme, projection
     const request = { href, tabId: tab.id, answerId };
     if (!device.native) {
       setDocumentIntent({ id: ++documentIntentId.current, request });
+      onRevealDocumentPane();
       return;
     }
     documentOpenBusy.current = true;
@@ -1454,7 +1460,7 @@ function TabView({ tab, active, offline = false, refreshNonce, theme, projection
     <section className="conversation-pane" ref={conversation}>{active && <>{offline && <div className="device-offline-banner" role="status">{t("device.offlineBanner")}</div>}<SessionPanel bundle={bundle} height={sessionHeight} reopening={reopening} offline={offline} encryptionElsewhere={encryptionTabId !== null && encryptionTabId !== tab.id} onReopen={reopen} onSyncHistory={async () => { await api(`/api/tabs/${tab.id}/history/sync`, { method: "POST" }); await load(); }} onBundle={applyBundle} onError={onError} onNotice={onNotice} /><div className="session-splitter" role="separator" aria-orientation="horizontal" title={t("conversation.sessionSplitter")} onPointerDown={dragSessionHeight} /><AnswerHistory key={`answers-${threadId ?? "none"}`} answers={answers} offline={offline} total={bundle.window?.answers.total ?? answers.length} hasEarlier={(bundle.window?.answers.start ?? 0) > 0} onLoadEarlier={loadEarlierAnswers} onDocumentLink={(href, answerId) => void openDocumentLink(href, answerId)} emptyKey={bundle.tab.session.provider === "shell" ? "answers.shellEmpty" : "answers.empty"} /></>}</section>
     <div className={`splitter ${closed ? "disabled" : ""}`} onMouseDown={() => { if (!closed) splitDrag.current = new PaneDrag(leftWidthRef.current, applyLeftWidth, (value) => writePaneSize(splitSpec, value)); }} title={t(closed ? "conversation.splitterClosed" : "conversation.splitter")} />
     <section className="queue-pane" ref={queuePaneRef}>{active && <PromptQueue key={`queue-${threadId ?? "none"}`} bundle={bundle} total={bundle.window?.prompts.total ?? bundle.prompts.prompts.length} hasEarlier={(bundle.window?.prompts.start ?? 0) > 0} onLoadEarlier={loadEarlierPrompts} disabled={closed} offline={offline} runnable={runnable} onChanged={applyServerEcho} onError={onError} />}<div className="queue-terminal-splitter" ref={queueSplitterRef} role="separator" aria-orientation="horizontal" aria-label={t("conversation.queueTerminalSplitter")} aria-valuemin={queueTerminalSpec.min} aria-valuemax={queueTerminalSpec.max} title={t("conversation.queueTerminalSplitter")} onPointerDown={dragQueueTerminalHeight} />{bundle.tab.session.provider === "chatgpt"
-      ? <ChatGptPanel bundle={bundle} localControls={device.native} onError={onError} />
+      ? <ChatGptPanel bundle={bundle} active={active} documentIntent={documentIntent} onError={onError} />
       : <TerminalPanel tabId={tab.id} provider={bundle.tab.session.provider} runtime={bundle.runtime} theme={theme} active={active} closed={closed} offline={offline} documentIntent={documentIntent} projectionSupported={projectionSupported} onBundle={applySnapshot} onMessage={applyRealtimeMessage} onError={onError} />}</section>
   </div></div>;
 }
@@ -2033,8 +2039,11 @@ function PromptRow({ prompt, index, tabId, locked, statusUnknown, executionDisab
  * browser; the conversation link is deliberately there, because opening it in
  * your own browser is the remote equivalent of looking at the window.
  */
-function ChatGptPanel({ bundle, localControls, onError }: { bundle: TabBundle; localControls: boolean; onError: (error: unknown) => void }) {
-  const { api } = useDevice();
+function ChatGptPanel({ bundle, active, documentIntent, onError }: { bundle: TabBundle; active: boolean; documentIntent: DocumentOpenIntent | null; onError: (error: unknown) => void }) {
+  const device = useDevice();
+  const { api, native: localControls } = device;
+  const viewer = useDocumentViewer(documentIntent, active, documentTransportFor(device));
+  useDocumentContent(viewer, active, onError);
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const session = bundle.tab.session;
@@ -2065,7 +2074,7 @@ function ChatGptPanel({ bundle, localControls, onError }: { bundle: TabBundle; l
       <span><i className={`status-dot ${state === "ready" ? "running" : state === "error" ? "error" : ""}`} /><span className="terminal-title-text">{t("provider.chatgpt")}</span></span>
       <span className="terminal-meta">{t(state === "ready" ? "chatgpt.ready" : state === "error" ? "chatgpt.error" : "chatgpt.signIn")}</span>
     </div>
-    <div className="chatgpt-body">
+    {viewer.visible ? <div className="terminal-body"><DocumentView state={viewer.state} loader={viewer.loader} onClose={() => viewer.loader.close()} /></div> : <div className="chatgpt-body">
       <div className="chatgpt-row"><span>{t("chatgpt.conversation")}</span><a href={url} target="_blank" rel="noreferrer">{conversationId ?? t("chatgpt.noConversation")}</a></div>
       {Array.isArray(files) && files.length > 0 && <div className="chatgpt-row"><span>{t("chatgpt.files")}</span><code>{(files as string[]).map((file) => file.split(/[\/]/).at(-1)).join("、")}</code></div>}
       {state === "signIn" && <p className="field-hint chatgpt-signin">{t(localControls ? "chatgpt.signInHint" : "chatgpt.signInRemote")}</p>}
@@ -2074,7 +2083,7 @@ function ChatGptPanel({ bundle, localControls, onError }: { bundle: TabBundle; l
         <button className="ghost" disabled={busy} onClick={() => void bringToFront()}>{t("chatgpt.bringToFront")}</button>
         <button className="ghost" disabled={busy} title={t("chatgpt.reimportHelp")} onClick={() => void reimportProfile()}>{t("chatgpt.reimport")}</button>
       </div>}
-    </div>
+    </div>}
   </div>;
 }
 
@@ -2103,7 +2112,8 @@ function TerminalPanel({ tabId, provider, runtime, theme, active, closed, offlin
   const providerRef = useRef(provider);
   const callbacks = useRef({ onBundle, onMessage, onError });
   const subscriptionController = useRef<((includeTerminal: boolean) => void) | null>(null);
-  const { loader: documentLoader, state: documentState, visible: documentVisible } = useDocumentViewer(documentIntent, active, documentTransportFor(device));
+  const documentViewer = useDocumentViewer(documentIntent, active, documentTransportFor(device));
+  const { loader: documentLoader, state: documentState, visible: documentVisible } = documentViewer;
   const documentVisibleRef = useRef(documentVisible);
   const [connected, setConnected] = useState(false);
   const [hasOutput, setHasOutput] = useState(false);
@@ -2732,19 +2742,7 @@ function TerminalPanel({ tabId, provider, runtime, theme, active, closed, offlin
     }
     else if (activeRef.current) scheduleLayout.current?.();
   }, [documentVisible]);
-  useEffect(() => {
-    if (active && documentVisible && documentState.status === "open" && documentState.nextChunkIndex === 0 && !documentState.complete) {
-      void documentLoader.loadNext(true);
-    }
-  }, [active, documentLoader, documentState.complete, documentState.documentEpoch, documentState.nextChunkIndex, documentState.status, documentVisible]);
-  const lastDocumentError = useRef<string | null>(null);
-  useEffect(() => {
-    if (documentState.status !== "error" || documentState.docId || !documentState.error) return;
-    const key = `${documentState.documentEpoch}:${documentState.error.message}`;
-    if (lastDocumentError.current === key) return;
-    lastDocumentError.current = key;
-    onError(documentState.error);
-  }, [documentState, onError]);
+  useDocumentContent(documentViewer, active, onError);
   useEffect(() => {
     if (!active) {
       closeSocketQuietly(socket.current);

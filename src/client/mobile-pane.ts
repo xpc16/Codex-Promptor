@@ -3,7 +3,8 @@
  * the prompt queue and the terminal side by side; a phone shows exactly one of
  * them at full screen.
  *
- * Moving between them is the bar at the bottom and nothing else. A sideways
+ * Readers navigate with the bottom bar; opening a tab or document also reveals
+ * its destination. There is deliberately no swipe navigation: a sideways
  * swipe used to page as well, and it kept firing on gestures meant for the
  * content -- dragging a queue row, panning the terminal, flicking through a
  * wide answer -- so the page turned out from under whatever the finger was

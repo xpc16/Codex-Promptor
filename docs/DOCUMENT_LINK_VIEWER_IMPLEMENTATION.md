@@ -231,6 +231,8 @@ CODEX_PROMPTOR_DOCUMENT_ROOTS=D:\Claude_convers\tools\codex_promptor;D:\work\doc
 
 ### 5.1 位置
 
+在手机分页布局中，轻点最终回答的本地文档链接，会立即切到「终端」页并在其中预览。ChatGPT 对话使用同一查看器；关闭文档后恢复原来的状态面板。宽屏不切页，普通网页链接和本机原生打开文件的行为不变。
+
 ~~~text
 terminal-card
 ├── terminal-heading

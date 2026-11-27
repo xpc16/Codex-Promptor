@@ -37,6 +37,24 @@ export function useDocumentViewer(intent: DocumentOpenIntent | null, active: boo
   };
 }
 
+/** The same preview lifecycle in the PTY card and the ChatGPT status card. */
+export function useDocumentContent(viewer: ReturnType<typeof useDocumentViewer>, active: boolean, onError: (error: unknown) => void) {
+  const { state, loader, visible } = viewer;
+  useEffect(() => {
+    if (active && visible && state.status === "open" && state.nextChunkIndex === 0 && !state.complete) {
+      void loader.loadNext(true);
+    }
+  }, [active, loader, state.complete, state.documentEpoch, state.nextChunkIndex, state.status, visible]);
+  const lastDocumentError = useRef<string | null>(null);
+  useEffect(() => {
+    if (state.status !== "error" || state.docId || !state.error) return;
+    const key = `${state.documentEpoch}:${state.error.message}`;
+    if (lastDocumentError.current === key) return;
+    lastDocumentError.current = key;
+    onError(state.error);
+  }, [state, onError]);
+}
+
 export function DocumentView({ state, loader, onClose }: { state: DocumentViewerState; loader: DocumentLoader; onClose: () => void }) {
   const i18n = useI18n();
   const { t } = i18n;
