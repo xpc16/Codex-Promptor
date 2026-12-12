@@ -69,6 +69,7 @@ import { downloadConversationMarkdown } from "./conversation-export.js";
 import { MarkdownView, preloadMarkdownView } from "./markdown-view.js";
 import { DocumentView, useDocumentContent, useDocumentViewer, type DocumentOpenIntent } from "./document-viewer.js";
 import { documentTransportFor } from "./document-loader.js";
+import { scheduleDocumentNoticeDismissal } from "./document-notice.js";
 import { DeviceContext, deviceFor, homeDevice, setHomeDeviceId, splitTabKey, useDevice, type Device } from "./device.js";
 import { RemoteDeviceSync, initialRemoteState, unlockWithPassphrase, type RemoteDeviceState } from "./remote-device.js";
 import { FEDERATION_OFF_VIEW, FederationClose, type DirectoryDevice, type FederationView } from "../shared/federation-protocol.js";
@@ -163,6 +164,9 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [service, setService] = useState<any>(null);
   const [rawError, setError] = useState<unknown | null>(null);
+  useEffect(() => scheduleDocumentNoticeDismissal(rawError, () => {
+    setError((current: unknown) => current === rawError ? null : current);
+  }), [rawError]);
   // A call refused for want of the key is not a problem to report: the unlock
   // prompt is already on screen saying exactly that, and a toast beside it
   // would only make a barrier working as intended look like a fault.

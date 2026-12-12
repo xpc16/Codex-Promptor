@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { extractDocumentTarget } from "../shared/document-link.js";
 import type { DocumentOpenRequest } from "../shared/document-protocol.js";
 import { DocumentLoader, browserDocumentTransport, type DocumentTransport, type DocumentViewerState } from "./document-loader.js";
+import { scheduleDocumentNoticeDismissal } from "./document-notice.js";
 import { planMarkdownHeadingIds } from "./markdown-headings.js";
 import { MarkdownView } from "./markdown-view.js";
 import { useI18n } from "./i18n.js";
@@ -48,11 +49,19 @@ export function useDocumentContent(viewer: ReturnType<typeof useDocumentViewer>,
   const lastDocumentError = useRef<string | null>(null);
   useEffect(() => {
     if (state.status !== "error" || state.docId || !state.error) return;
+    if (visible) {
+      // A failed link inside a preview already has an inline notice. Don't
+      // duplicate it with a toast, or close a new preview when the timer fires.
+      const cancel = scheduleDocumentNoticeDismissal(state.error, () => {
+        if (loader.state === state) loader.close();
+      });
+      if (cancel) return cancel;
+    }
     const key = `${state.documentEpoch}:${state.error.message}`;
     if (lastDocumentError.current === key) return;
     lastDocumentError.current = key;
     onError(state.error);
-  }, [state, onError]);
+  }, [state, onError, loader, visible]);
 }
 
 export function DocumentView({ state, loader, onClose }: { state: DocumentViewerState; loader: DocumentLoader; onClose: () => void }) {
