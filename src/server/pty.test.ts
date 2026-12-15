@@ -69,7 +69,10 @@ describe("remote Codex terminal command", () => {
   });
 
   it("reports the actual Codex account error only after a real exit", () => {
-    const output = "Error: account/read failed: account/read failed: workspace routing discovery timed out (code -32603)\r\n";
+    // Codex queries terminal colours with ST; pwsh resets the title with BEL.
+    const output = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[?25h"
+      + "Error: account/read failed: account/read failed: workspace routing discovery timed out (code -32603)\r\n"
+      + "\x1b]0;\x07";
     expect(terminalStartupError(output)).toBeNull();
     expect(terminalStartupError(output + "__CODEX_PROMPTOR_EXIT__:1\r\n")).toContain("workspace routing discovery timed out");
   });

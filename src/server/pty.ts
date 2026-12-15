@@ -468,7 +468,9 @@ export function terminalStartupError(value: string, marker = CODEX_EXIT_MARKER, 
 
 function terminalExitDetail(value: string): string | null {
   const plain = value
-    .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "")
+    // Stop at the first OSC terminator (ST or BEL). A later PowerShell
+    // title change must not swallow the Codex exit message between them.
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
     .replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, "")
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, " ");
   if (/account\/read failed[^\r\n]{0,160}workspace routing discovery timed out/i.test(plain)) {
