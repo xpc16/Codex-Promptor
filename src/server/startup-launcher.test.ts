@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -125,6 +125,24 @@ describe("cross-platform startup", () => {
       stalled.close();
     }
   }, 15_000);
+
+  it.skipIf(process.platform === "win32")("keeps the matching Homebrew formula across Node upgrades", async () => {
+    const { ensureShortcut } = await import(pathToFileURL(path.join(source, "scripts/launcher-shortcut.mjs")).href);
+    const root = await realpath(temp);
+    const keg = path.join(root, "Cellar/node@22/22.1.0");
+    const executable = path.join(keg, "bin/node");
+    await mkdir(path.dirname(executable), { recursive: true });
+    await writeFile(executable, "");
+    await mkdir(path.join(root, "opt"));
+    await symlink(keg, path.join(root, "opt/node@22"));
+    ensureShortcut(root, "darwin", executable);
+    const body = await readFile(path.join(root, "Codex Promptor.command"), "utf8");
+    expect(body).toContain(path.join(root, "opt/node@22/bin/node"));
+    expect(body).not.toContain("/Cellar/");
+    const other = path.join(root, "Cellar/node@22/22.0.0/bin/node");
+    ensureShortcut(keg, "darwin", other);
+    expect(await readFile(path.join(keg, "Codex Promptor.command"), "utf8")).toContain(other);
+  });
 
   it.each([["darwin", "command"], ["linux", "desktop"]])("creates a portable %s shortcut only once", async (platform, extension) => {
     const { ensureShortcut } = await import(pathToFileURL(path.join(source, "scripts/launcher-shortcut.mjs")).href);

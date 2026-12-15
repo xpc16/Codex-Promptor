@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 // Finder runs .command with a shell, whereas a desktop entry has its own
@@ -7,6 +7,18 @@ import path from "node:path";
 const shellArg = value => "'" + value.replaceAll("'", "'\\''") + "'";
 const desktopArg = value => '"' + value.replaceAll("%", "%%")
   .replace(/["`$\\]/g, "\\$&").replaceAll("\\", "\\\\") + '"';
+
+// process.execPath resolves Homebrew symlinks into a versioned Cellar.
+// Keep the same formula (including node@22), but survive patch upgrades.
+function macNode(executable) {
+  const match = /^(.*)\/Cellar\/(node(?:@\d+)?)\/[^/]+\/bin\/node$/.exec(executable);
+  if (match) {
+    const stable = path.join(match[1], "opt", match[2], "bin", "node");
+    try { if (realpathSync(stable) === executable) return stable; }
+    catch { /* No matching opt link; keep the known executable. */ }
+  }
+  return executable;
+}
 
 function windowsLink(file, executable, script) {
   // Pass paths as data, never as interpolated PowerShell source.
@@ -35,7 +47,7 @@ export function ensureShortcut(root, platform = process.platform, executable = p
     if (platform === "win32") windowsLink(file, executable, script);
     else {
       const contents = platform === "darwin"
-        ? `#!/bin/sh\nexec ${shellArg(executable)} ${shellArg(script)} --shortcut\n`
+        ? `#!/bin/sh\nexec ${shellArg(macNode(executable))} ${shellArg(script)} --shortcut\n`
         : `[Desktop Entry]\nType=Application\nName=Codex Promptor\nExec=${desktopArg(executable)} ${desktopArg(script)} --shortcut\nTerminal=true\n`;
       writeFileSync(file, contents, { flag: "wx", mode: 0o755 });
     }
