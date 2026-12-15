@@ -1,4 +1,4 @@
-// Used by both launchers before building or starting. This must run with Node
+// Used by start.mjs before building or starting. This must run with Node
 // alone: tsx and every other package may still be missing after a git pull.
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -30,21 +30,26 @@ async function dependencyIssue(root, manifest, lock) {
   return null;
 }
 
-function installDependencies(root) {
+// Only pass fixed npm arguments here, never user input. On Windows npm.cmd
+// needs cmd.exe, not the PowerShell wrapper subject to execution policy.
+export function runNpm(root, args) {
   return new Promise((resolve, reject) => {
     const windows = process.platform === "win32";
-    const child = spawn(windows ? "npm.cmd" : "npm", ["ci", "--include=dev", "--no-audit", "--no-fund"], {
+    const child = spawn(windows ? "cmd.exe" : "npm", windows ? ["/d", "/c", "npm.cmd", ...args] : args, {
       cwd: root,
       stdio: "inherit",
-      shell: windows,
       windowsHide: true,
     });
     child.once("error", reject);
     child.once("exit", (code, signal) => {
       if (code === 0) resolve();
-      else reject(new Error(`npm ci failed (${signal ?? code}). Close other Promptor instances if files are locked, then retry.`));
+      else reject(new Error(`npm ${args.join(" ")} failed (${signal ?? code}). The server was not started.`));
     });
   });
+}
+
+function installDependencies(root) {
+  return runNpm(root, ["ci", "--include=dev", "--no-audit", "--no-fund"]);
 }
 
 export async function ensureDependencies(root = process.cwd(), { install = installDependencies, log = console.log } = {}) {

@@ -27,7 +27,7 @@ function configuredHosts(values: unknown, source: string): string[] {
 /**
  * Remote host names are local deployment data, not repository settings. Keep
  * them beside the existing private document key so a normal `node dist/...`
- * launch and `start.ps1` behave identically. The environment variable remains
+ * launch and `node start.mjs` behave identically. The environment variable remains
  * supported and is merged with the file for service-based deployments.
  */
 export async function loadTrustedBrowserHosts(rootDir: string, environmentValue = ""): Promise<string[]> {

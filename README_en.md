@@ -4,7 +4,7 @@
 
 # Codex Promptor
 
-Codex Promptor is a local Windows tool for managing Codex, Claude Code, and Cursor CLI conversations in tabs and submitting tasks to the same session in prompt-list order. Select the provider from the drop-down beside **Confirm and open** when connecting a new tab. The selection is persisted with the tab and cannot be changed after the tab is connected. PowerShell always runs the selected provider's real interactive TUI, so model selection, approvals, manual questions, and native commands remain available.
+Codex Promptor is a cross-platform local tool for managing Codex, Claude Code, and Cursor CLI conversations in tabs and submitting tasks to the same session in prompt-list order. Select the provider from the drop-down beside **Confirm and open** when connecting a new tab. The selection is persisted with the tab and cannot be changed after the tab is connected. PowerShell always runs the selected provider's real interactive TUI, so model selection, approvals, manual questions, and native commands remain available.
 
 All three adapters share the same Prompt list, Final Answers, pause/interrupt behavior, automatic restoration, and JSON persistence, while their session-control paths differ:
 
@@ -18,16 +18,24 @@ Each Codex tab uses an independent App Server. When a new conversation is create
 
 ## Running
 
-Requirements: Windows, Node.js 22–24, npm. A **Terminal** conversation (a plain PowerShell with no agent attached) needs no CLI at all; agent conversations need at least one signed-in CLI on `PATH`: `codex` for Codex (protocol baseline: `codex-cli 0.147.0`), `claude` for Claude Code (locally verified with 2.1.228), or `agent` for Cursor CLI. Check with `codex --version`, `claude --version`, or `agent --version`. Selecting a provider whose executable is missing produces an explicit pre-launch error and does not affect the others.
+Requirements: Windows, macOS or Linux, Node.js 22–24, npm. A **Terminal** conversation (a plain PowerShell with no agent attached) needs no CLI at all; agent conversations need at least one signed-in CLI on `PATH`: `codex` for Codex (protocol baseline: `codex-cli 0.147.0`), `claude` for Claude Code (locally verified with 2.1.228), or `agent` for Cursor CLI. Check with `codex --version`, `claude --version`, or `agent --version`. Selecting a provider whose executable is missing produces an explicit pre-launch error and does not affect the others.
 
-```powershell
-npm ci
-.\start.ps1
+Run from the project directory (or use `npm start`, or `npm.cmd start` in Windows PowerShell):
+
+```sh
+node start.mjs
 ```
 
-Windows `start.ps1` and macOS/Linux `start.sh` now share a startup dependency check. The first run of this check, changed manifests/lockfiles, or missing/mismatched direct dependencies trigger `npm ci --include=dev`; otherwise, startup only checks local files without network requests. Run the launcher after pulling updates. Installation or build failures stop startup instead of serving an old build. `-NoBuild` still checks dependencies and only skips compilation. If an older version reports `Failed to resolve import "@xterm/addon-serialize"`, run `npm ci --include=dev` manually and retry.
+- **Windows:** runs in the foreground and opens the [local page](http://127.0.0.1:4317/). Keep the console open; press Ctrl+C to stop.
+- **macOS / Linux:** terminal sessions require PowerShell 7 (`pwsh`). The command starts the server in the background. Open the local page manually. Logs go to `logs/promptor.log`. Use `node start.mjs stop`, `node start.mjs restart`, or `node start.mjs fg` for foreground mode.
 
-`start.ps1` starts a service that listens only on `127.0.0.1` and opens `http://127.0.0.1:4317/`. The same fixed address can also be opened manually. Before launching, the script compares the last write times of `src/`, `config/` and `package.json` against `dist/` and runs `npm run build` when the sources moved ahead; an unchanged tree starts immediately. Use `.\start.ps1 -Force` to rebuild unconditionally, or `.\start.ps1 -NoBuild` to launch the existing build without checking. After the last Promptor page closes, the backend waits 30 seconds; refreshing or reopening a page during that period cancels shutdown. If no page reconnects, it records which conversations are still open, interrupts active turns, stops all child processes, and exits. On the next launch, it uses each tab's persisted provider to restore its App Server or hook adapter, PowerShell/TUI, and history reconciliation in parallel. Tabs that the user explicitly closed with **Close conversation** are not restored automatically; their queues remain paused and do not resubmit prompts. Set `CODEX_PROMPTOR_AUTO_EXIT=0` to disable automatic shutdown. Each tab stores its data under `data/tabs/<tab-id>/`:
+**Double-click to start:** the launcher creates `Codex Promptor.lnk` (Windows), `Codex Promptor.command` (macOS), or `Codex Promptor.desktop` (Linux) in the project directory. Copy it to your desktop to launch the app and open the browser. Linux may require “Allow Launching”. Existing shortcuts are never overwritten. If the project or Node moves, remove the old shortcut in the project, run the command again and copy the new shortcut.
+
+**Updates:** on `main` tracking `origin/main`, the launcher fetches updates only after the server is ready. Network failures or a 10-second timeout produce a console warning only. The next launch applies the download only if tracked files are clean and Git can fast-forward. ZIP downloads do not auto-update. Use `node start.mjs --no-update` to skip both applying and fetching updates for one launch.
+
+The launcher runs `npm ci --include=dev` on first use or when dependencies need repair, and `npm run build` for missing or stale output. Installation or build failures stop startup. Use `--force` to rebuild or `--no-build` to check dependencies and run an existing build without updating.
+
+After the last Promptor page closes, the backend waits 30 seconds; refreshing or reopening a page during that period cancels shutdown. If no page reconnects, it records which conversations are still open, interrupts active turns, stops all child processes, and exits. On the next launch, it uses each tab's persisted provider to restore its App Server or hook adapter, PowerShell/TUI, and history reconciliation in parallel. Tabs that the user explicitly closed with **Close conversation** are not restored automatically; their queues remain paused and do not resubmit prompts. Set `CODEX_PROMPTOR_AUTO_EXIT=0` to disable automatic shutdown. Each tab stores its data under `data/tabs/<tab-id>/`:
 
 - `prompt-list.json`: prompts, ordering, start/completion times, attempts, and status;
 - `final-answers.json`: per-turn start, completion/interruption state, and final answers;

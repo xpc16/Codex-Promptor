@@ -1,6 +1,10 @@
 node_modules/
 dist/
 *.log
+logs/promptor.pid
+/Codex Promptor.lnk
+/Codex Promptor.command
+/Codex Promptor.desktop
 .env
 .env.*
 !.env.example

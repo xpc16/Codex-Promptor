@@ -326,14 +326,14 @@ codex resume <thread-id> --remote ws://127.0.0.1:<tui-proxy-port> --no-alt-scree
 
 ### 6.1 启动流程
 
-1. `start.ps1` 检查是否已有实例。
+1. `node start.mjs` 检查是否已有实例，启动前仅应用上次下载的可快进更新，服务就绪后再检查远端。
 2. 服务获得数据目录的独占进程锁。
 3. 读取并校验 `data/index.json` 与各标签文件。
 4. 在清理进程残留前读取 `session.reopenOnLaunch`；兼容旧数据时，带有效路径与 thread ID 的 `ready` 标签也视为待恢复。
 5. 将进程重启前遗留的 `ready/connecting` 标签临时恢复为 `closed`，终端设为 stopped，队列设为 paused；所有失去存活运行器的 `running/dispatching` prompt 及 attempt 设为 `interrupted`，写入恢复时间，并将同 turn 的 answer 记录原位收尾为 `interrupted`，再清理过期的 App Server 归属信息。自动恢复或手工同步历史时，以 Codex 返回的 failed/interrupted/canceled 状态再次校准，不把过程性 agent message 当作 final answer。
-6. 启动 Fastify，只监听 `127.0.0.1` 随机端口。
+6. 启动 Fastify，只监听 `127.0.0.1`，端口默认为 `4317`，可用 `PORT` 指定。
 7. 对所有待恢复标签并行执行与“重新打开终端”相同的恢复流程；单个标签失败只写入该标签错误，不阻塞其他标签和 HTTP 服务。
-8. 生成一次性浏览器令牌，打开默认浏览器；自动恢复中的标签显示 `connecting`，恢复完成后通过 snapshot 更新为 `ready`。
+8. Windows 默认打开浏览器，macOS/Linux 命令行启动默认后台运行；自动恢复中的标签显示 `connecting`，恢复完成后通过 snapshot 更新为 `ready`。
 
 ### 6.2 创建新对话
 
@@ -578,7 +578,7 @@ codex-promptor:<tabId>:<promptId>:<attemptNo>
 codex_promptor/
 ├─ docs/
 │  └─ IMPLEMENTATION_SPEC.md
-├─ start.ps1
+├─ start.mjs
 ├─ package.json
 ├─ package-lock.json
 ├─ config/
@@ -1202,7 +1202,7 @@ Queue turn 成功时：
 
 ## 17. 启动脚本
 
-安装不需要脚本：`npm ci` 之后 `start.ps1` 会自行构建，`data/` 结构由 `StorageService.ensure()` 在启动时创建。曾经存在的 `setup.ps1` 强制 `codex --version` 精确等于某个版本，这在只用 Claude、Cursor 或终端会话时是一道假门槛。
+`node start.mjs` 会自行检查依赖及构建，`data/` 结构由 `StorageService.ensure()` 在启动时创建。曾经存在的 `setup.ps1` 强制 `codex --version` 精确等于某个版本，这在只用 Claude、Cursor 或终端会话时是一道假门槛。
 
 ### 16.9 终端会话（provider `shell`）
 
@@ -1215,15 +1215,13 @@ Queue turn 成功时：
 - 参与重启恢复：`tabsToRestore` 以「有 threadId **或** 是终端」为条件，工作目录才是终端可恢复的依据。
 - 用户在终端里执行 `exit` 属于正常结束，不写入「代理 TUI 意外退出」错误。
 
-### 17.1 `start.ps1`
+### 17.1 `node start.mjs`
 
-职责：
-
-1. 解析脚本所在目录作为工具根目录。
-2. 检查生产构建是否存在且是否落后于源码：比较 `src/`、`config/`、`package.json`、`package-lock.json` 的最新修改时间与 `dist/` 的最新修改时间，缺失或落后时执行 `npm run build`。`-Force` 无条件重建，`-NoBuild` 跳过检查（此时缺少构建产物必须报错而不是静默启动）。
-3. 如果已有实例，读取受保护的本地实例信息并打开其 URL。
-4. 否则启动 Node 服务。
-5. 等待服务 ready 后打开默认浏览器，地址固定为 `http://127.0.0.1:4317/`。
+1. 以脚本所在目录为项目根目录，在 Windows、macOS、Linux 上共用 Node.js 启动入口。已有实例时不更新正在运行的代码。
+2. 仅在跟踪 `origin/main` 的干净 `main` 分支上快进应用已下载的版本。不自动变基、暂存或覆盖本地工作。若入口本身变化，同进程重新加载一次。
+3. 检查依赖并按需安装；检查服务端、客户端构建产物以及 `src/`、`config/`、`public/`、`index.html`、依赖声明与锁文件的时间戳。`--force` 强制重建，`--no-build` 只检查依赖和已有构建。`--no-update` 或 `--no-build` 都跳过应用与下载更新。
+4. 在根目录按需创建可复制的快捷方式（Windows .lnk、macOS .command、Linux .desktop）。Windows 前台运行并打开浏览器；macOS/Linux 默认后台运行，支持 `stop`、`restart`、`fg`，日志和 PID 放在 `logs/`。
+5. 服务就绪后才获取 `origin/main` 到本地 Git 引用，下次启动再应用。网络超时 10 秒后终止本次获取，失败仅输出命令行提示。
 6. 页面建立独立生命周期 WebSocket；最后一个页面断开 30 秒且未重连时自动退出，普通刷新或重新打开页面会在宽限期内取消退出。自动退出前必须中断活跃 turn 并持久化中断记录。
 7. 用户 Ctrl+C、最后页面关闭或服务退出时，按顺序关闭 PTY、controller、App Server 和 HTTP 服务。
 
@@ -1342,7 +1340,7 @@ src/
 
 第一版只有在以下条件全部满足时才算完成：
 
-- [ ] `npm ci` 与 `start.ps1` 能在目标 Windows 环境完成安装与启动。
+- [ ] `node start.mjs` 能在目标 Windows、macOS、Linux 环境完成安装与启动。
 - [ ] 页面只通过 loopback 访问，并启用本地认证和 Origin 校验。
 - [ ] 左侧标签可分组、排序、重命名和恢复性删除。
 - [ ] 两级水平分栏和状态/终端垂直分栏均可调整并持久化。

@@ -4,7 +4,7 @@
 
 # Codex Promptor
 
-本地 Windows 工具：用标签管理 Codex、Claude Code 和 Cursor CLI 对话，并按 prompt list 顺序向同一个会话提交任务。新标签连接时可从“确定并打开”旁的下拉框选择提供商；选择会随标签持久保存，已连接标签不能中途切换提供商。PowerShell 内始终运行所选工具的真实交互式 TUI，用户仍可选择模型、审批、输入问题或使用原生命令。
+本地跨平台工具：用标签管理 Codex、Claude Code 和 Cursor CLI 对话，并按 prompt list 顺序向同一个会话提交任务。新标签连接时可从“确定并打开”旁的下拉框选择提供商；选择会随标签持久保存，已连接标签不能中途切换提供商。PowerShell 内始终运行所选工具的真实交互式 TUI，用户仍可选择模型、审批、输入问题或使用原生命令。
 
 三种适配共用同一套 Prompt list、Final answers、暂停/中断、自动恢复和 JSON 持久化界面，但会话控制方式不同：
 
@@ -18,16 +18,24 @@ Codex 标签各自使用独立 App Server。新建时由真实远程 TUI 直接�
 
 ## 运行
 
-环境要求：Windows、Node.js 22–24、npm。如果只用「终端」类型的对话（纯 PowerShell，不接代理），不需要安装任何 CLI；使用代理对话则需要至少一种已登录且位于 `PATH` 的 CLI：Codex 使用 `codex`（协议基准为 `codex-cli 0.147.0`）、Claude Code 使用 `claude`（本机验证版本 2.1.228）、Cursor CLI 使用 `agent`。可先分别运行 `codex --version`、`claude --version` 或 `agent --version` 检查；未安装的提供商会在连接前明确报错，不影响其他提供商。
+环境要求：Windows、macOS 或 Linux，Node.js 22–24、npm。如果只用「终端」类型的对话（纯 PowerShell，不接代理），不需要安装任何 CLI；使用代理对话则需要至少一种已登录且位于 `PATH` 的 CLI：Codex 使用 `codex`（协议基准为 `codex-cli 0.147.0`）、Claude Code 使用 `claude`（本机验证版本 2.1.228）、Cursor CLI 使用 `agent`。可先分别运行 `codex --version`、`claude --version` 或 `agent --version` 检查；未安装的提供商会在连接前明确报错，不影响其他提供商。
 
-```powershell
-npm ci
-.\start.ps1
+在项目根目录运行（也可用 `npm start`，Windows PowerShell 可用 `npm.cmd start`）：
+
+```sh
+node start.mjs
 ```
 
-Windows 的 `start.ps1` 与 macOS/Linux 的 `start.sh` 现在共用启动前依赖检查：首次使用此检查、依赖声明/锁文件变化，或发现直接依赖缺失/版本不符时，自动执行 `npm ci --include=dev`；其余启动只检查本地文件，不联网。拉取更新后直接运行启动脚本即可。安装或构建失败会停止启动并显示错误，不会继续使用旧构建；`-NoBuild` 仍检查依赖，只跳过编译。若旧版本出现 `Failed to resolve import "@xterm/addon-serialize"`，可先手动执行 `npm ci --include=dev` 后重试。
+- **Windows**：前台运行，自动打开 [本机页面](http://127.0.0.1:4317/)。保持窗口打开，按 Ctrl+C 停止。
+- **macOS / Linux**：终端会话需要 PowerShell 7（`pwsh`）。命令行启动默认在后台运行，手动打开本机页面。日志在 `logs/promptor.log`；用 `node start.mjs stop` 停止，`node start.mjs restart` 重启，`node start.mjs fg` 前台运行。
 
-`start.ps1` 会启动只监听 `127.0.0.1` 的服务并打开 `http://127.0.0.1:4317/`；该固定地址也可以直接手动打开。启动前脚本会比较 `src/`、`config/`、`package.json` 与 `dist/` 的最后修改时间，源码有变更时自动执行 `npm run build`，无变更则直接启动；`.\start.ps1 -Force` 强制重新构建，`.\start.ps1 -NoBuild` 跳过检查直接用现有构建。最后一个 Promptor 页面关闭后，后端会等待 30 秒；期间刷新或重新打开页面会取消退出。若 30 秒内没有页面重连，后端才记录当时仍开启的对话、中断正在执行的 turn、停止所有子进程并退出。下次启动会按标签保存的提供商并行恢复 App Server 或 hook 适配器、PowerShell/TUI 和历史同步；用户明确点击“关闭对话”的标签不会自动恢复，队列仍保持暂停且不会重复提交 prompt。设置环境变量 `CODEX_PROMPTOR_AUTO_EXIT=0` 可关闭自动退出。每个标签的数据在 `data/tabs/<tab-id>/`：
+**双击启动**：项目根目录会自动生成 `Codex Promptor.lnk`（Windows）、`Codex Promptor.command`（macOS）或 `Codex Promptor.desktop`（Linux）。可复制到桌面，双击会尝试打开浏览器。Linux 桌面环境可能要求先选择「允许启动」。同名文件不会被覆盖；移动项目或更换 Node 路径后，删除原目录中的旧快捷方式并重新运行命令，再复制新文件。
+
+**更新**：跟踪 `origin/main` 的 `main` 分支在服务就绪后才下载更新。连接失败或 10 秒超时只在终端提示，本次运行不受影响。下次启动时，只有受 Git 跟踪的文件没有本地修改且分支可快进，才应用上次下载的版本。ZIP 副本不自动更新。用 `node start.mjs --no-update` 单次跳过应用与下载。
+
+首次运行或依赖变化时自动执行 `npm ci --include=dev`，构建缺失或过期时自动执行 `npm run build`。安装或构建失败会停止启动。`--force` 强制重建；`--no-build` 只检查依赖并运行已有构建，不检查更新。
+
+最后一个 Promptor 页面关闭后，后端会等待 30 秒；期间刷新或重新打开页面会取消退出。若 30 秒内没有页面重连，后端才记录当时仍开启的对话、中断正在执行的 turn、停止所有子进程并退出。下次启动会按标签保存的提供商并行恢复 App Server 或 hook 适配器、PowerShell/TUI 和历史同步；用户明确点击“关闭对话”的标签不会自动恢复，队列仍保持暂停且不会重复提交 prompt。设置环境变量 `CODEX_PROMPTOR_AUTO_EXIT=0` 可关闭自动退出。每个标签的数据在 `data/tabs/<tab-id>/`：
 
 - `prompt-list.json`：prompt、顺序、开始/完成时间、attempt 和状态；
 - `final-answers.json`：独立保存 turn 的开始、完成/中断状态及 final answer；

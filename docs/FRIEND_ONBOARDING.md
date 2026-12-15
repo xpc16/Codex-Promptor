@@ -87,7 +87,7 @@ New-Item -ItemType Directory -Path "$env:USERPROFILE\Projects" -Force | Out-Null
 Set-Location "$env:USERPROFILE\Projects"
 git clone https://github.com/xpc16/Codex-Promptor.git codex_promptor
 Set-Location .\codex_promptor
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start.ps1
+node start.mjs
 ```
 
 若目标文件夹已经存在，**不要覆盖或重新克隆进去**；进入原仓库，按[第 6 节](#6-日常启动停止与更新)更新。
@@ -96,7 +96,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start.ps1
 
 **[http://127.0.0.1:4317/](http://127.0.0.1:4317/)**
 
-若未自动打开，手动访问该地址。不要关闭启动窗口；要主动停止，在启动窗口按 **Ctrl+C**，等待退出。上面的执行策略只作用于这次子进程，不永久修改系统策略；组织组策略仍可能优先，见[第 10.2 节](#102-windows-执行策略与命令找不到)。
+若未自动打开，手动访问该地址。不要关闭启动窗口；要主动停止，在启动窗口按 **Ctrl+C**，等待退出。
 
 Windows 不必另装 PowerShell 7。确有其他用途时才安装：
 
@@ -196,11 +196,10 @@ mkdir -p "$HOME/Projects"
 cd "$HOME/Projects"
 git clone https://github.com/xpc16/Codex-Promptor.git codex_promptor
 cd codex_promptor
-chmod +x ./start.sh
-./start.sh
+node start.mjs
 ```
 
-首次启动自动安装依赖并构建。`start.sh` 默认后台运行，**不会自动打开浏览器**；准备好后手动打开：
+首次启动自动安装依赖并构建。`node start.mjs` 在 macOS 默认后台运行，**不会自动打开浏览器**；准备好后手动打开：
 
 ```bash
 open http://127.0.0.1:4317/
@@ -210,10 +209,10 @@ open http://127.0.0.1:4317/
 
 ```bash
 tail -n 80 logs/promptor.log
-./start.sh stop
+node start.mjs stop
 ```
 
-想前台运行、直接看错误：先停止已有后台实例，再执行 `./start.sh fg`；按 Ctrl+C 停止前台实例。不要同时启动两份服务。
+想前台运行、直接看错误：先停止已有后台实例，再执行 `node start.mjs fg`；按 Ctrl+C 停止前台实例。不要同时启动两份服务。
 
 ## 4. Linux：参考安装步骤
 
@@ -287,8 +286,7 @@ mkdir -p "$HOME/Projects"
 cd "$HOME/Projects"
 git clone https://github.com/xpc16/Codex-Promptor.git codex_promptor
 cd codex_promptor
-chmod +x ./start.sh
-./start.sh
+node start.mjs
 ```
 
 有桌面的电脑手动打开 **http://127.0.0.1:4317/**。日志和停止方式同 macOS。Linux 不支持本工具的原生文件夹选择器，请直接输入工作目录。
@@ -309,25 +307,31 @@ Windows/macOS 在这台电脑自己的 `127.0.0.1` 页面上可以调用原生�
 
 ### 6.1 再次启动
 
+首次运行后，在项目根目录找到 **Codex Promptor** 快捷方式（Windows `.lnk`、macOS `.command`、Linux `.desktop`）。可复制到桌面，双击启动并打开本机页面。Linux 桌面环境可能要求先选择「允许启动」。已有快捷方式不会被覆盖。若移动项目或更换 Node 路径，删除项目中的旧快捷方式，用下面的命令重新生成，再复制到桌面。
+
 **Windows，普通 PowerShell：**
 
 ```powershell
 Set-Location "$env:USERPROFILE\Projects\codex_promptor"
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start.ps1
+node start.mjs
 ```
 
 **macOS / Linux，Terminal / Bash：**
 
 ```bash
 cd "$HOME/Projects/codex_promptor"
-./start.sh
+node start.mjs
 ```
 
 使用 nvm 的终端若尚未初始化，先加载 nvm、执行 `nvm use 24`。启动脚本继承当前终端的 PATH，不会替你初始化版本管理器。
 
-### 6.2 更新应用：先停止，再拉取，最后正常启动
+### 6.2 更新应用
 
-先结束重要任务并停止应用：Windows 在启动窗口按 Ctrl+C；macOS/Linux 运行 `./start.sh stop`。如果提示仍在退出，等待并检查日志，不要立刻启动第二份实例。
+**自动更新**：通过 Git 克隆且 `main` 跟踪 `origin/main` 时，先启动服务，再下载更新。本次不切换版本。连接失败或 10 秒超时只在终端提示，不重试。下一次启动会先在本地快进到上次下载的版本，再检查依赖和构建。已跟踪文件有本地修改或分支已分叉时不会强行合并。单次跳过应用和下载用 `node start.mjs --no-update`。ZIP 副本不自动更新。
+
+**手动立即更新**（包括从旧启动脚本迁移）：
+
+先结束重要任务并停止应用：Windows 在启动窗口按 Ctrl+C；macOS/Linux 运行 `node start.mjs stop`。如果提示仍在退出，等待并检查日志，不要立刻启动第二份实例。
 
 **Windows：**
 
@@ -349,7 +353,7 @@ git status --short
 git pull --ff-only
 ```
 
-此条 Git 命令在 PowerShell 中也相同。成功后按第 6.1 节启动；脚本根据依赖和源码变化自动同步依赖、重新构建，普通未变化启动只做本地检查。
+此条 Git 命令在 PowerShell 中也相同。成功后按第 6.1 节启动；脚本根据依赖和源码变化自动同步依赖、重新构建。
 
 **不要在服务运行时替换依赖；不要把直接运行 `node dist/server/main.js` 当作更新步骤，它不会自动构建。**
 
@@ -365,13 +369,13 @@ Codex CLI 与 Promptor 分别更新。需要更新 CLI 时，先停用相关对�
 
 ```powershell
 $env:CODEX_PROMPTOR_AUTO_EXIT = '0'
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start.ps1
+node start.mjs
 ```
 
 **macOS / Linux：**
 
 ```bash
-CODEX_PROMPTOR_AUTO_EXIT=0 ./start.sh
+CODEX_PROMPTOR_AUTO_EXIT=0 node start.mjs
 ```
 
 先进入仓库；已有实例需停止后重新启动，设置才生效。这不是开机自启配置，也不能阻止电脑睡眠、关机或 Windows 启动终端被关闭。长期远程运行须保持主机开机、联网、不睡眠；**cloudflared 自启不等于 Promptor 自启**。
@@ -533,7 +537,7 @@ Access 是“谁能进页面”，端到端加密是“应用内容在传输中�
 
 - 标签、队列、最终回答等保存在仓库下 `data/`；服务日志在 `logs/`。**更新不要删除 `data/`。**
 - 应用停止后备份 `data/`；`data/private/` 含敏感配置/密钥，不要提交 GitHub 或发给别人。CLI 自己的认证和会话目录另行管理，不全在应用目录内。
-- Windows 使用 `start.ps1` 首次启动会尝试后台导出会话清单；macOS/Linux 的 `start.sh` 不自动导出。看到历史不代表 CLI 已安装，恢复执行仍需 CLI 和登录。
+- Windows 首次启动会尝试后台导出会话清单；macOS/Linux 不自动导出。看到历史不代表 CLI 已安装，恢复执行仍需 CLI 和登录。
 
 需要重新生成会话清单时，在仓库根目录手动运行：
 
@@ -578,7 +582,7 @@ node --version
 ### 10.2 Windows 执行策略与命令找不到
 
 - npm 或 codex 的 `.ps1` 被拦截：使用本文的 `npm.cmd`、`codex.cmd`，不必永久放开系统执行策略。
-- `start.ps1` 被拦截：确认通过官方仓库 `git clone` 获取代码，按本文带 `-ExecutionPolicy RemoteSigned` 的进程级命令启动。ZIP 下载的脚本可能带网络标记；不要对整个磁盘/仓库递归 `Unblock-File`，不要绕过组织策略，先请管理员确认。
+- 启动请运行 `node start.mjs`，不需要更改 PowerShell 执行策略。
 - 安装后找不到命令：完全关闭重开终端，并停止/重开 Promptor；已运行服务不会获得新的 PATH。
 
 **检查 Windows 实际命令位置：**
@@ -603,7 +607,7 @@ Windows npm 全局命令位于 `prefix` 目录本身；macOS/Linux 在 `prefix/b
 | Windows 新建或恢复 Codex 对话报 `CODEX_HOOK_PATH_HAS_SPACES` | 先停止旧 Promptor 后端，在安装目录执行 `git pull --ff-only origin main`，再按第 6.1 节启动。新版支持 Node 或 Promptor 位于含空格路径，即使没有可用的 8.3 短名也不必迁移安装目录；此时需要系统自带的 Windows PowerShell。 |
 | Codex 报 `account/read ... workspace routing discovery timed out` | 这是 Codex 登录/账号路由初始化失败，不是 prompt 语法错误。停止失败连接，在独立终端运行 Codex 复测；检查网络、代理和登录，稍后重开。CLI 单独也失败时保留版本及错误，不要反复新建或删除全部历史 |
 | `4317` 被占用 / `EADDRINUSE` | 检查是否已有 Promptor 实例，使用原实例或正常停止它；不要结束系统内所有 Node 进程 |
-| 本机打不开网页 | 查看启动终端或 `logs/promptor.log` 的原始错误。Windows 保持启动窗口，macOS/Linux 重新运行 `./start.sh`；仅刷新网页不会启动后端 |
+| 本机打不开网页 | 查看启动终端或 `logs/promptor.log` 的原始错误。Windows 保持启动窗口，macOS/Linux 重新运行 `node start.mjs`；仅刷新网页不会启动后端 |
 | Cloudflare `1033` | 找不到健康隧道连接：检查主机联网、cloudflared 服务、token/隧道是否匹配，与页面 JS 无关 |
 | Cloudflare `502` | 隧道通常已连上，但源站不可达：在隧道所在电脑检查 `http://127.0.0.1:4317/` 和转发地址，确认 Promptor 仍运行 |
 | 远端 `401/403` | 区分 Access 身份门禁与应用 Host/Origin 拒绝。检查获准邮箱、cookie、HTTPS 域名与 `trustedHosts` 并重启；不要禁用所有校验 |
