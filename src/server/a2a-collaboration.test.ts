@@ -149,6 +149,17 @@ describe("agent to agent", () => {
     expect(submitted!.endsWith("@@ 把这件事拆开做")).toBe(true);
   });
 
+  it("deduplicates a repeated @@ submission without confusing it with literal text", async () => {
+    const tabId = await readyTab("协调");
+    const text = "@@ 同一条任务";
+    const literal = (await addPrompt(tabId, "\\" + text)).json().data.prompt;
+    const root = (await addPrompt(tabId, text)).json().data.prompt;
+    expect(root.id).not.toBe(literal.id);
+    expect((await addPrompt(tabId, text)).json().data).toEqual({ duplicate: true, promptId: root.id });
+    expect((await addPrompt(tabId, "\\" + text)).json().data).toEqual({ duplicate: true, promptId: literal.id });
+    expect((await app.promptor.storage.readTab(tabId)).prompts.prompts).toHaveLength(2);
+  });
+
   it("starts a collaboration when @@ is typed in front of a prompt already in the queue", async () => {
     // The reported case: a prompt is queued as ordinary text, then edited to
     // begin with @@ and run. It has to become a real collaboration, not a

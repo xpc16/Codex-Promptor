@@ -1647,6 +1647,7 @@ function PromptQueue({ bundle, total, hasEarlier, onLoadEarlier, disabled, offli
   const [commonMounted, setCommonMounted] = useState(false);
   const editDraft = (text: string) => { draftVersion.current += 1; setNewText(text); writePromptDraft(draftKey, text); };
   const [adding, setAdding] = useState(false);
+  const addInFlight = useRef(false);
   const [runnerAction, setRunnerAction] = useState<"start" | "pause" | "interrupt" | null>(null);
   const nativeDragSource = useRef<string | null>(null);
   const nativeDragTarget = useRef<string | null>(null);
@@ -1706,13 +1707,25 @@ function PromptQueue({ bundle, total, hasEarlier, onLoadEarlier, disabled, offli
   };
   const add = async () => {
     const text = newText.trim();
-    if (!text || adding || locked) return;
+    if (!text || addInFlight.current || locked || isShell) return;
+    addInFlight.current = true;
+    const sentVersion = draftVersion.current;
+    const sentDraft = readPromptDraft(draftKey);
     setAdding(true);
-    // Only drop the draft once the prompt is safely on the list; a failed add
-    // must leave the text exactly where the user can retry it.
-    try { const echo = await api(`/api/tabs/${bundle.tab.id}/prompts`, jsonBody({ text })); setNewText(""); clearPromptDraft(draftKey); followPromptTail(); onChanged(echo); }
+    try {
+      const echo = await api<{ duplicate?: boolean; promptId?: string }>(`/api/tabs/${tabId}/prompts`, jsonBody({ text }));
+      // A slow acknowledgement must not clear the next prompt being typed.
+      if (draftVersion.current === sentVersion) {
+        setNewText("");
+        if (readPromptDraft(draftKey) === sentDraft) clearPromptDraft(draftKey);
+      }
+      followPromptTail();
+      // A lost first response may require a refresh, but a visible duplicate
+      // needs neither a second queue delta nor a full tab download.
+      if (!echo.duplicate || !prompts.some((item) => item.id === echo.promptId)) onChanged(echo);
+    }
     catch (reason) { onError(reason); }
-    finally { setAdding(false); }
+    finally { addInFlight.current = false; setAdding(false); }
   };
   // The move is checked here so an impossible drag never leaves the screen,
   // but only the two ids are sent: the server owns the order and recomputes it

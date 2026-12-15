@@ -3383,10 +3383,11 @@ export async function createApp(rootDir: string): Promise<PromptorApp> {
     } catch (error) { return apiError(reply, 500, "CONVERSATION_CLOSE_FAILED", error instanceof Error ? error.message : String(error)); }
   });
 
+  const duplicatePromptWindowMs = 5_000;
   app.post("/api/tabs/:tabId/prompts", async (request, reply) => {
     const tabId = String((request.params as any).tabId);
     const body = (request.body ?? {}) as any;
-    const raw = String(body.text ?? "").trim();
+    const raw = String(body.text ?? "").trim().replace(/\r\n/g, "\n");
     if (!raw) return apiError(reply, 400, "PROMPT_EMPTY", "Prompt text cannot be empty.");
     // `@@` is recognised here, at the queue entry point, because this is the
     // one place every provider's user text passes through and the server can
@@ -3412,12 +3413,21 @@ export async function createApp(rootDir: string): Promise<PromptorApp> {
     }
     const text = prefix.text;
     try {
-      let armed = false;
-      let delta: PromptDelta | null = null;
-      const prompt = await storage.withTabLock(tabId, async () => {
+      const result = await storage.withTabLock(tabId, async () => {
         const bundle = await storage.readTab(tabId);
         assertQueueUsable(bundle);
-        armed = bundle.tab.session.state === "ready"
+        // Serialize the check with the insert. A retry may arrive after the
+        // original was reordered, started, or even finished on another page.
+        const now = Date.now();
+        const skill = prefix.kind === "a2a" ? prefix.skill : undefined;
+        const duplicate = bundle.prompts.prompts.find((item) => {
+          if (item.origin !== "queue" || item.text !== text || item.a2a?.fromTabId || item.a2a?.skill !== skill) return false;
+          if (item.threadId && item.threadId !== bundle.tab.session.threadId) return false;
+          const age = now - Date.parse(item.createdAt);
+          return age >= 0 && age < duplicatePromptWindowMs;
+        });
+        if (duplicate) return { duplicate: true, promptId: duplicate.id } as const;
+        const armed = bundle.tab.session.state === "ready"
           && (Boolean(bundle.tab.session.threadId)
             || (bundle.tab.session.provider === "codex" && codexConnectionMode === "pty-hooks"))
           && bundle.runtime.runner.desiredState === "armed";
@@ -3431,9 +3441,11 @@ export async function createApp(rootDir: string): Promise<PromptorApp> {
         bundle.prompts.prompts.splice(index, 0, next);
         bundle.prompts.revision += 1;
         bundle.prompts.updatedAt = isoNow();
-        delta = await storage.writePrompts(tabId, bundle.prompts);
-        return next;
+        const delta = await storage.writePrompts(tabId, bundle.prompts);
+        return { duplicate: false, prompt: next, delta, armed } as const;
       });
+      if (result.duplicate) return reply.send({ data: result });
+      const { prompt, delta, armed } = result;
       // An armed queue is idle but waiting to be fed: adding a prompt is the
       // start signal, so the user does not have to add and then press start.
       // A paused queue was stopped deliberately and must stay stopped.

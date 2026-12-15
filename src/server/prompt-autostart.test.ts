@@ -43,7 +43,7 @@ describe("explicit queue start", () => {
     payload: { text },
   });
 
-  it("starts an armed queue when a prompt is added, without a separate start click", async () => {
+  it("adds and starts only once when identical requests race on an armed queue", async () => {
     root = await mkdtemp(path.join(os.tmpdir(), "codex-promptor-armed-"));
     const staticRoot = path.join(root, "dist", "client");
     await mkdir(staticRoot, { recursive: true });
@@ -54,8 +54,45 @@ describe("explicit queue start", () => {
     const tab = await makeTab("预备滚动", "armed");
     const start = vi.spyOn(app.promptor.runners.get(tab.id), "start").mockResolvedValue();
 
-    expect((await addPrompt(tab.id, "第一条")).statusCode).toBe(200);
+    const before = await app.promptor.storage.readTab(tab.id);
+    const responses = await Promise.all(["第一条", " 第一条 ", "第一条"].map(text => addPrompt(tab.id, text)));
+    expect(responses.map(response => response.statusCode)).toEqual([200, 200, 200]);
+    const replies = responses.map(response => response.json().data);
+    const after = await app.promptor.storage.readTab(tab.id);
+    expect(after.prompts.prompts).toHaveLength(1);
+    expect(after.prompts.revision).toBe(before.prompts.revision + 1);
+    expect(replies.filter(data => data.delta)).toHaveLength(1);
+    expect(replies.filter(data => data.duplicate)).toEqual(Array(2).fill({
+      duplicate: true, promptId: after.prompts.prompts[0].id,
+    }));
     expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it("deduplicates per conversation for five seconds from the original add, not the last retry", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "codex-promptor-duplicates-"));
+    const staticRoot = path.join(root, "dist", "client");
+    await mkdir(staticRoot, { recursive: true });
+    await writeFile(path.join(staticRoot, "index.html"), "<!doctype html><title>test</title>", "utf8");
+    app = await createApp(root);
+    await app.ready();
+    const tab = await makeTab("paused", "paused");
+    const other = await app.promptor.storage.createTab("notebook");
+    const first = (await addPrompt(tab.id, "one\r\ntwo")).json().data.prompt;
+    expect((await addPrompt(tab.id, "another")).json().data.prompt.text).toBe("another");
+    expect((await addPrompt(other.id, "one\ntwo")).json().data.prompt.id).not.toBe(first.id);
+    const saved = await app.promptor.storage.readTab(tab.id);
+    Object.assign(saved.prompts.prompts[0], { status: "completed", threadId: saved.tab.session.threadId });
+    await app.promptor.storage.writePrompts(tab.id, saved.prompts);
+    const clock = vi.spyOn(Date, "now");
+    try {
+      clock.mockReturnValue(Date.parse(first.createdAt) + 4_999);
+      expect((await addPrompt(tab.id, "one\ntwo")).json().data).toEqual({ duplicate: true, promptId: first.id });
+      clock.mockReturnValue(Date.parse(first.createdAt) + 5_000);
+      expect((await addPrompt(tab.id, "one\ntwo")).json().data.prompt.id).not.toBe(first.id);
+    } finally { clock.mockRestore(); }
+    const after = await app.promptor.storage.readTab(tab.id);
+    expect(after.prompts.prompts.map(p => p.text)).toEqual(["one\ntwo", "another", "one\ntwo"]);
+    expect(after.runtime.runner.desiredState).toBe("paused");
   });
 
   it("gives a brand new conversation an armed queue", async () => {
@@ -90,6 +127,15 @@ describe("explicit queue start", () => {
     });
     expect(bundle.prompts.prompts.map((prompt) => prompt.text)).toEqual(["saved note"]);
     expect(bundle.prompts.prompts[0]?.status).toBe("pending");
+    const savedId = bundle.prompts.prompts[0].id;
+    expect((await addPrompt(tab.id, "saved note")).json().data).toEqual({ duplicate: true, promptId: savedId });
+    const removed = await app.inject({
+      method: "DELETE",
+      url: `/api/tabs/${tab.id}/prompts/${savedId}`,
+      headers: { "x-codex-promptor-token": app.promptor.token },
+    });
+    expect(removed.statusCode).toBe(200);
+    expect((await addPrompt(tab.id, "saved note")).json().data.prompt.id).not.toBe(savedId);
   });
 
   it.each([false, true])("does not start a paused queue when a prompt is added (existing pending: %s)", async (withExistingPending) => {
