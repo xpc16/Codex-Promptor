@@ -508,6 +508,22 @@ export class StorageService {
     const index = await this.readIndex();
     return [...index.tabs].sort((a, b) => a.order - b.order);
   }
+
+  // Deleting a tab leaves the CLI's history intact. Its archived tab.json
+  // is the exclusion record; never read prompts or answers from the trash.
+  async listTrashedTabMeta(): Promise<TabMeta[]> {
+    const tabs: TabMeta[] = [];
+    for (const entry of await fs.readdir(this.trashDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const file = path.join(this.trashDir, entry.name, "tab.json");
+      const tab = await this.readFile(file, (raw) => TabMetaSchema.safeParse(raw).data).catch((error) => {
+        if (error instanceof SyntaxError || error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (tab) tabs.push(tab);
+    }
+    return tabs;
+  }
 }
 
 export function recordsForCurrentThread(bundle: TabBundle): { prompts: PromptRecord[]; answers: AnswerRecord[] } {

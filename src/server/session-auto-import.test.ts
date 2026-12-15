@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, type PromptorApp } from "./app.js";
 
 /**
@@ -106,10 +106,51 @@ describe("importing conversations that never had a tab", () => {
     expect(await app.promptor.storage.listTabMeta()).toHaveLength(1);
   });
 
+  it("keeps a deleted conversation out of the sidebar across repeated restarts", async () => {
+    await app.promptor.importDiscoveredSessions();
+    const [tab] = await app.promptor.storage.listTabMeta();
+    await app.promptor.storage.deleteTab(tab!.id);
+
+    for (let launch = 0; launch < 2; launch++) {
+      await app.promptor.close();
+      await app.close();
+      app = await createApp(root);
+      await app.ready();
+      expect(await app.promptor.importDiscoveredSessions()).toEqual({ imported: 0, failed: 0 });
+      expect(await app.promptor.storage.listTabMeta()).toEqual([]);
+    }
+  });
+
+  it("skips a trashed Claude session by sessionId while still importing unrelated history", async () => {
+    const storage = app.promptor.storage;
+    const tab = await storage.createTab();
+    await storage.updateTab(tab.id, (current) => ({
+      ...current,
+      session: { ...current.session, provider: "claude", sessionId: "deleted-claude", threadId: null },
+    }));
+    await storage.deleteTab(tab.id);
+    await mkdir(path.join(storage.trashDir, "incomplete"));
+    await writeFile(path.join(storage.trashDir, "incomplete", "tab.json"), "{");
+    const messages = Array.from({ length: 4 }, (_, i) => line({
+      type: "user", sessionId: "deleted-claude", message: { role: "user", content: `question ${i}` },
+    }));
+    await writeFile(path.join(root, "home", ".claude", "projects", "deleted-claude.jsonl"), messages.join("\n"));
+
+    expect(await app.promptor.importDiscoveredSessions()).toEqual({ imported: 1, failed: 0 });
+    expect((await storage.listTabMeta()).map((item) => item.session.sessionId)).toEqual(["long-session"]);
+  });
+
   it("leaves a conversation of three exchanges or fewer alone", async () => {
     await app.promptor.importDiscoveredSessions();
     const tabs = await app.promptor.storage.listTabMeta();
     expect(tabs.map((tab) => tab.session.threadId)).not.toContain("short-session");
+  });
+
+  it("defers import if the trash is inaccessible instead of assuming it is empty", async () => {
+    vi.spyOn(app.promptor.storage, "listTrashedTabMeta").mockRejectedValueOnce(new Error("EACCES"));
+    expect(await app.promptor.importDiscoveredSessions()).toEqual({ imported: 0, failed: 0 });
+    expect((await app.promptor.storage.readIndex()).groups).toEqual([]);
+    expect(await app.promptor.importDiscoveredSessions()).toEqual({ imported: 1, failed: 0 });
   });
 
   it("does nothing at all when it is switched off", async () => {

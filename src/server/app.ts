@@ -1785,7 +1785,7 @@ export async function createApp(rootDir: string): Promise<PromptorApp> {
   let restoreOpenSessionsPromise: Promise<RestoreOpenSessionsSummary> | null = null;
   /**
    * Brings in every conversation this machine has had that is long enough to
-   * be worth keeping and does not already have a tab.
+   * be worth keeping and has no tab in the sidebar or the trash.
    *
    * Imported closed, never opened: a first run can bring in dozens at once,
    * and opening them would mean that many PowerShells and that many agents. A
@@ -1802,9 +1802,15 @@ export async function createApp(rootDir: string): Promise<PromptorApp> {
     if (process.env.CODEX_PROMPTOR_AUTO_IMPORT === "0") return summary;
     const home = process.env.USERPROFILE ?? process.env.HOME ?? "";
     if (!home) return summary;
+    const active = await storage.listTabMeta();
+    const trashed = await storage.listTrashedTabMeta().catch(() => null);
+    if (!trashed) {
+      console.warn("Skipping session import: the trash could not be read.");
+      return summary;
+    }
     const found = await discoverSessions(
       { codex: path.join(home, ".codex"), claude: path.join(home, ".claude") },
-      importedSessionIds(await storage.listTabMeta()),
+      importedSessionIds([...active, ...trashed]),
     ).catch(() => []);
     if (!found.length) return summary;
 
