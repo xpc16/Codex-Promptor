@@ -471,6 +471,9 @@ function terminalExitDetail(value: string): string | null {
     .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "")
     .replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, "")
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, " ");
+  if (/account\/read failed[^\r\n]{0,160}workspace routing discovery timed out/i.test(plain)) {
+    return "account/read failed: workspace routing discovery timed out";
+  }
   if (/active writer|already has an active writer|thread\/resume failed.*writer/i.test(plain)) {
     return "thread/resume failed: thread already has an active writer";
   }

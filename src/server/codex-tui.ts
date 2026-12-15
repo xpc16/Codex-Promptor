@@ -44,8 +44,8 @@ export type CodexStartupProbe = {
   startupError: () => string | null;
   /** The question on screen right now, if Codex is waiting for an answer. */
   question: () => Promise<string | null> | string | null;
-  /** Whether the TUI is visibly past its startup screens. */
-  ready: () => Promise<boolean> | boolean;
+  /** true: accepting input, false: unrecognized, null: explicitly loading. */
+  ready: () => Promise<boolean | null> | boolean | null;
 };
 export type CodexStartupOptions = {
   timeoutMs?: number;
@@ -201,10 +201,15 @@ export class CodexTuiManager extends EventEmitter implements QueueBinding {
         quietSince = Date.now();
         deadline = Math.min(latest, Date.now() + questionTimeoutMs);
       } else {
+        if (asked) {
+          asked = null;
+          deadline = Math.min(latest, Date.now() + timeoutMs);
+        }
         const visibleReady = await probe.ready();
         checkFailure(); // the agent can exit while the screen parser drains
         if (visibleReady) return;
-        if (Date.now() - quietSince >= settleMs) return;
+        if (visibleReady === null) quietSince = Date.now();
+        else if (Date.now() - quietSince >= settleMs) return;
       }
       await new Promise<void>((resolve) => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
     }
@@ -941,14 +946,13 @@ export function codexStartupQuestion(screen: string): string | null {
 /**
  * Whether the Codex TUI is past its startup screens and taking input.
  *
- * Codex only prints its header box and status line once every startup question
- * has been answered, so either is positive evidence that the launch is through.
- * Callers must not rely on this alone -- it reads Codex's wording, which can
- * change -- but it turns the common case from "wait out a settle window" into
- * "start as soon as it is ready".
+ * Codex 0.177 draws the header and composer before account/read finishes.
+ * Never let that explicit loading state pass the unknown-screen fallback.
  */
-export function codexTuiReady(screen: string): boolean {
+export function codexTuiReady(screen: string): boolean | null {
   const plain = stripTerminalControls(screen);
+  if (/^\s*(?:Resuming|Starting|Loading|Creating) (?:a |new )?session(?:…|\.{3})\s*$/im.test(plain)
+    || />_\s*OpenAI Codex[^\n]*\n\s*loading\s*$/im.test(plain)) return null;
   // The composer is the one part that stays on screen at any size: the header
   // box scrolls off a short terminal and the status line is truncated by a
   // narrow one. Its marker is the same U+203A the option rows use, so the

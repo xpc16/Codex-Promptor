@@ -478,6 +478,23 @@ describe("the questions Codex asks before a session exists", () => {
     expect(codexTuiReady("› Implement {feature}")).toBe(true);
   });
 
+  it("does not count a loading composer as ready even after the fallback window", async () => {
+    const loading = "  >_ OpenAI Codex (v0.177.3)\n  Resuming session…\n› Ask Codex to do anything\n  ? for shortcuts";
+    expect(codexTuiReady(loading)).toBeNull();
+    expect(codexTuiReady(loading.replace("Resuming session…", "   loading"))).toBeNull();
+    expect(codexTuiReady(loading.replace("Resuming session…", "   ~/work"))).toBe(true);
+    const manager = new CodexTuiManager("tab-loading", {} as any);
+    await manager.beginLaunch({ cwd: process.cwd(), launch: { mode: "resume", sessionId: "thread-1" }, hookScriptPath: "scripts/codex-hook.mjs" });
+    let polls = 0;
+    await expect(manager.waitForStartup({
+      startupError: () => polls > 1 ? "account/read failed: workspace routing discovery timed out" : null,
+      question: () => null,
+      ready: () => { polls++; return codexTuiReady(loading); },
+    }, { settleMs: 0, pollMs: 5, timeoutMs: 1000 })).rejects.toThrow("workspace routing discovery timed out");
+    expect(manager.session).toBeNull();
+    await manager.stop();
+  });
+
   it("adopts a session whose id the caller already knows", async () => {
     const manager = new CodexTuiManager("tab-resume", { write: () => undefined } as any);
     await manager.beginLaunch({ cwd: "D:\\work", launch: { mode: "resume", sessionId: "thread-1" }, hookScriptPath: "scripts/codex-hook.mjs" });

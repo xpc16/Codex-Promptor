@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, type PromptorApp } from "./app.js";
+import { createApp, recordOpenSessionsForNextLaunch, type PromptorApp } from "./app.js";
 
 describe("terminal WebSocket subscription isolation", () => {
   let app: PromptorApp;
@@ -26,6 +26,25 @@ describe("terminal WebSocket subscription isolation", () => {
     await app.promptor.close();
     await app.close();
     await rm(root, { recursive: true, force: true });
+  });
+
+  it.each([null, "saved-thread"])("revokes premature Codex readiness on a late routing timeout (%s)", async (threadId) => {
+    const { storage, pty } = app.promptor;
+    const tab = await storage.createTab("routing timeout");
+    await storage.updateTab(tab.id, current => ({
+      ...current,
+      session: { ...current.session, provider: "codex", state: "ready", workingDirectory: root, threadId, sessionId: threadId, reopenOnLaunch: true },
+    }));
+    pty.emit("event", { type: "state", tabId: tab.id, state: "error", exitCode: 1,
+      message: "Codex TUI exited with code 1. account/read failed: workspace routing discovery timed out" });
+    await vi.waitFor(async () => {
+      const bundle = await storage.readTab(tab.id);
+      expect(bundle.runtime.terminal.state).toBe("error");
+      expect(bundle.tab.session).toMatchObject({
+        state: threadId ? "closed" : "error", threadId, lastError: { code: "CODEX_WORKSPACE_TIMEOUT" },
+      });
+    });
+    expect(await recordOpenSessionsForNextLaunch(storage)).toEqual(threadId ? [tab.id] : []);
   });
 
   it("keeps raw PTY bytes off the global state connection", async () => {

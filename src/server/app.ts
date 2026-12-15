@@ -1579,7 +1579,8 @@ export async function createApp(rootDir: string): Promise<PromptorApp> {
       revokeHookLease("codex", tabId);
       await updateTerminalRuntime(storage, tabId, { state: "stopped", appServer: null }).catch(() => undefined);
       const activeWriter = isActiveWriterError(message);
-      const code = activeWriter ? "SESSION_ACTIVE_WRITER" : "TERMINAL_REOPEN_FAILED";
+      const code = isCodexRoutingTimeout(message) ? "CODEX_WORKSPACE_TIMEOUT"
+        : activeWriter ? "SESSION_ACTIVE_WRITER" : "TERMINAL_REOPEN_FAILED";
       try {
         await storage.updateTab(tabId, (current) => ({
           ...current,
@@ -3252,7 +3253,8 @@ export async function createApp(rootDir: string): Promise<PromptorApp> {
       await updateTerminalRuntime(storage, tabId, { state: "stopped" }).catch(() => undefined);
       const activeWriter = provider === "codex" && isActiveWriterError(message);
       const unavailable = message === "CLAUDE_CLI_NOT_FOUND" || message === "CURSOR_CLI_NOT_FOUND";
-      const code = activeWriter ? "SESSION_ACTIVE_WRITER" : unavailable ? message : "SESSION_CONNECT_FAILED";
+      const code = provider === "codex" && isCodexRoutingTimeout(message) ? "CODEX_WORKSPACE_TIMEOUT"
+        : activeWriter ? "SESSION_ACTIVE_WRITER" : unavailable ? message : "SESSION_CONNECT_FAILED";
       const display = activeWriter ? "该 session 正由另一个 Codex 进程占用；请先退出外部 CLI 或其他客户端后重试。" : claudeStartupFailureText(message) ?? message;
       try { await storage.updateTab(tabId, (tab) => ({ ...tab, session: { ...tab.session, state: previous?.session.state === "closed" ? "closed" : "error", lastError: { code, message: display } }, updatedAt: isoNow() })); } catch { /* tab error is secondary */ }
       return apiError(reply, activeWriter ? 409 : unavailable ? 503 : 502, code, display, true);
@@ -3990,6 +3992,18 @@ export async function createApp(rootDir: string): Promise<PromptorApp> {
           if (provider === "claude") claude.existing(event.tabId)?.observeTerminalExit(message);
           if (provider === "cursor") cursor.existing(event.tabId)?.observeTerminalExit(message);
           if (provider === "codex" || provider === "claude" || provider === "cursor") revokeHookLease(provider, event.tabId);
+          // A new TUI can show its normal composer before account/read fails.
+          // Don't leave a dead session marked ready or invent a resume id.
+          if (provider === "codex" && state === "error" && isCodexRoutingTimeout(message)) {
+            await storage.updateTab(event.tabId, (tab) => tab.session.state !== "ready" ? tab : ({
+              ...tab,
+              session: {
+                ...tab.session, state: tab.session.threadId ? "closed" : "error",
+                lastError: { code: "CODEX_WORKSPACE_TIMEOUT", message },
+              },
+              updatedAt: isoNow(),
+            }));
+          }
         }
         await updateTerminalRuntime(storage, event.tabId, {
         state,
@@ -4231,6 +4245,10 @@ function hasRestorableSession(tab: TabMeta): boolean {
     : session.threadId || session.provider === "shell"));
 }
 
+function isCodexRoutingTimeout(message: string): boolean {
+  return message.includes("workspace routing discovery timed out");
+}
+
 export function tabsToRestore(tabs: TabMeta[]): string[] {
   return tabs
     .filter((tab) => Boolean(
@@ -4243,7 +4261,9 @@ export function tabsToRestore(tabs: TabMeta[]): string[] {
 export async function recordOpenSessionsForNextLaunch(storage: StorageService): Promise<string[]> {
   const tabs = await storage.listTabMeta();
   const openIds = tabs
-    .filter((tab) => tab.session.state === "ready" && hasRestorableSession(tab))
+    .filter(({ session }) => session.state === "ready"
+      || (session.reopenOnLaunch && session.lastError?.code === "CODEX_WORKSPACE_TIMEOUT"))
+    .filter(hasRestorableSession)
     .map((tab) => tab.id);
   const open = new Set(openIds);
   for (const tab of tabs) {
