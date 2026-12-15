@@ -156,7 +156,7 @@ describe("DocumentService", () => {
       href: "./run.ps1",
       confirmationToken: String(confirmation?.details.confirmationToken),
     })).resolves.toMatchObject({ name: "run.ps1", opened: true });
-    expect(opener).toHaveBeenCalledWith(path.join(workspace, "run.ps1"));
+    expect(opener).toHaveBeenCalledWith(await fs.realpath(path.join(workspace, "run.ps1")));
   });
 
   it("keeps answer document bases on disk and strips them from windows, pages and deltas", async () => {

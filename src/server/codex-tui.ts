@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -693,12 +693,30 @@ function windowsPowerShellPath(): string {
 }
 
 function bareHookPath(value: string): boolean {
-  return !!value && !/\s/u.test(value) && (process.platform !== "win32" || !/[&|<>^%!"'`$;()]/u.test(value));
+  if (process.platform !== "win32") return /^\/[\p{L}\p{N}._+@/-]+$/u.test(value);
+  return !!value && !/[\s&|<>^%!"'`$;()]/u.test(value);
+}
+
+// Stable aliases keep hook trust tied to the exact paths, even on runners
+// that split on spaces. Never follow a pre-existing alias to another target.
+async function posixHookAlias(value: string): Promise<string> {
+  const uid = process.getuid!();
+  const dir = path.join(bareHookPath(os.tmpdir()) ? os.tmpdir() : "/tmp", `promptor-hooks-${uid}`);
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const info = await fs.lstat(dir);
+  if (!info.isDirectory() || info.uid !== uid || (info.mode & 0o077)) throw new Error("CODEX_HOOK_ALIAS_UNSAFE");
+  const alias = path.join(dir, createHash("sha256").update(value).digest("hex"));
+  try { await fs.symlink(value, alias); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (await fs.readlink(alias) !== value) throw new Error("CODEX_HOOK_ALIAS_UNSAFE");
+  }
+  return alias;
 }
 
 export async function spaceFreePath(value: string): Promise<string | null> {
   if (bareHookPath(value)) return value;
-  if (process.platform !== "win32") return null;
+  if (process.platform !== "win32") return posixHookAlias(value);
   try {
     const script = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);" +
       "(New-Object -ComObject Scripting.FileSystemObject).GetFile($env:PROMPTOR_SHORT_PATH_INPUT).ShortPath";

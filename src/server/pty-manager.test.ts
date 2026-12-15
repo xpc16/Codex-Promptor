@@ -39,15 +39,18 @@ describe("PtyManager terminal sizing", () => {
     expect(manager.primeCodexInput("tab-prime")).toBe(false);
     await manager.start("tab-prime", "C:\\work", "ws://127.0.0.1:4500", { mode: "new" });
     vi.advanceTimersByTime(180);
-    expect(first.process.write).toHaveBeenCalledTimes(1);
+    // Windows types the startup command; Unix passes it as pwsh -Command.
+    const startupWrites = process.platform === "win32" ? 1 : 0;
+    expect(first.process.write).toHaveBeenCalledTimes(startupWrites);
     expect(manager.primeCodexInput("tab-prime")).toBe(true);
     expect(manager.primeCodexInput("tab-prime")).toBe(false);
-    expect(first.process.write).toHaveBeenCalledTimes(2);
+    expect(first.process.write).toHaveBeenCalledTimes(startupWrites + 1);
     expect(first.process.write).toHaveBeenLastCalledWith(" ");
 
     await manager.start("tab-prime", "C:\\work", "ws://127.0.0.1:4501", { mode: "new" });
     vi.advanceTimersByTime(180);
     expect(manager.primeCodexInput("tab-prime")).toBe(true);
+    expect(second.process.write).toHaveBeenCalledTimes(startupWrites + 1);
     expect(second.process.write).toHaveBeenLastCalledWith(" ");
 
     second.exit();

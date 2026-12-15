@@ -17,10 +17,18 @@ describe("document link classification", () => {
     expect(extractDocumentTarget("../notes/a.txt#part")).toMatchObject({ kind: "local-file", path: "../notes/a.txt", fragment: "part" });
   });
 
+  it.each(["/Users/test/Project A", "/Volumes/Work", "/private/tmp", "/var/folders", "/home/user"])("recognizes documents in %s", (root) => {
+    expect(extractDocumentTarget(root + "/notes.md:21#part")).toMatchObject({
+      kind: "local-file", path: root + "/notes.md", fragment: "part",
+    });
+  });
+
   it("keeps web and fragment links out of the document path", () => {
     expect(extractDocumentTarget("https://example.com/a.md").kind).toBe("external");
     expect(extractDocumentTarget("#part")).toMatchObject({ kind: "fragment", fragment: "part" });
     expect(extractDocumentTarget("/api/tabs").kind).toBe("unknown");
+    expect(extractDocumentTarget("/assets/main.js").kind).toBe("unknown");
+    expect(extractDocumentTarget("//host/file.md").kind).toBe("unknown");
   });
 
   it.each(["javascript:alert(1)", "data:text/html,x", "vbscript:msgbox(1)", "file:///D:/a.md?download=1"])("blocks dangerous or ambiguous URL %s", (href) => {

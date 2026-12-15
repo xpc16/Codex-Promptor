@@ -10,6 +10,9 @@ export type DocumentTarget = {
 
 const WINDOWS_ABSOLUTE_RE = /^[a-z]:[\\/]/i;
 const INTERNAL_WINDOWS_ABSOLUTE_RE = /^\/[a-z]:[\\/]/i;
+// Recognize common Unix workspace roots without treating site routes
+// (/api/..., /assets/...) or protocol-relative URLs as files.
+const POSIX_WORKSPACE_RE = /^\/(?:Users|Volumes|home|root|mnt|media|opt|srv|private|tmp|var|workspace|workspaces)\//;
 const DANGEROUS_PROTOCOL_RE = /^(?:javascript|data|vbscript):/i;
 const EXTERNAL_PROTOCOL_RE = /^(?:https?|mailto|tel):/i;
 const UNKNOWN_PROTOCOL_RE = /^[a-z][a-z0-9+.-]*:/i;
@@ -63,7 +66,7 @@ export function extractDocumentTarget(value: unknown): DocumentTarget {
   }
 
   const { pathPart, fragment } = splitFragment(rawHref);
-  if (WINDOWS_ABSOLUTE_RE.test(pathPart)) return target("local-file", rawHref, splitLineAnchor(pathPart).path, fragment);
+  if (WINDOWS_ABSOLUTE_RE.test(pathPart) || POSIX_WORKSPACE_RE.test(pathPart)) return target("local-file", rawHref, splitLineAnchor(pathPart).path, fragment);
   if (INTERNAL_WINDOWS_ABSOLUTE_RE.test(pathPart)) return target("local-file", rawHref, splitLineAnchor(pathPart.slice(1)).path, fragment);
   if (pathPart.startsWith("./") || pathPart.startsWith("../") || pathPart.startsWith(".\\") || pathPart.startsWith("..\\")) {
     return target("local-file", rawHref, splitLineAnchor(pathPart).path, fragment);

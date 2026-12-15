@@ -105,7 +105,7 @@ export class DocumentService {
       storage,
       key,
       configuredRoots,
-      options.openWithDefaultApplication ?? openWithWindowsDefaultApplication,
+      options.openWithDefaultApplication ?? openWithDefaultApplication,
       options.now ?? Date.now,
     );
   }
@@ -163,7 +163,7 @@ export class DocumentService {
     try {
       await this.opener(authorized.canonicalPath);
     } catch {
-      throw documentError(500, "DOCUMENT_OPEN_FAILED", "Windows could not hand the file to its default application.", authorized.name);
+      throw documentError(500, "DOCUMENT_OPEN_FAILED", "The system could not open the document.", authorized.name);
     }
     return { name: authorized.name, opened: true };
   }
@@ -479,8 +479,15 @@ function hostnameFromAuthority(authority: string): string {
   try { return new URL(`http://${authority}`).hostname; } catch { return ""; }
 }
 
-function openWithWindowsDefaultApplication(absolutePath: string): Promise<void> {
-  if (process.platform !== "win32") return Promise.reject(new Error("Windows only"));
+function openWithDefaultApplication(absolutePath: string): Promise<void> {
+  // Only hand text documents to the macOS text editor. A generic `open`
+  // could launch a .command script or another executable from an answer.
+  if (process.platform === "darwin" && REMOTE_KINDS.has(path.extname(absolutePath).toLowerCase())) {
+    return new Promise<void>((resolve, reject) => {
+      execFile("/usr/bin/open", ["-t", absolutePath], { timeout: 10_000 }, error => error ? reject(error) : resolve());
+    });
+  }
+  if (process.platform !== "win32") return Promise.reject(new Error("Unsupported local document type or platform"));
   return new Promise<void>((resolve, reject) => {
     const child = execFile("explorer.exe", [absolutePath], { windowsHide: true });
     child.once("spawn", () => resolve());

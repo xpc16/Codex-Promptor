@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { conversationIdFrom, conversationUrl, turnSettled, turnsFromMessages, type TurnSample } from "./chatgpt-page.js";
 import { AttachmentError, parseAttachments, resolveAttachments } from "./attach-prefix.js";
@@ -104,21 +105,24 @@ describe("/attach", () => {
     expect(parseAttachments("普通问题")).toEqual({ paths: [], body: "普通问题" });
   });
 
+  const baseDir = process.platform === "win32" ? "D:\\repo" : "/repo";
+  const plan = path.join(baseDir, "docs", "PLAN.md");
+  const outside = process.platform === "win32" ? "C:\\elsewhere\\secret.txt" : "/elsewhere/secret.txt";
+
   it("resolves what a person typed against their own directory, with no limit", () => {
-    expect(resolveAttachments(["docs\\PLAN.md"], { baseDir: "D:\\repo" })).toEqual(["D:\\repo\\docs\\PLAN.md"]);
-    expect(resolveAttachments(["C:\\elsewhere\\secret.txt"], { baseDir: "D:\\repo" })).toEqual(["C:\\elsewhere\\secret.txt"]);
+    expect(resolveAttachments([path.join("docs", "PLAN.md")], { baseDir })).toEqual([plan]);
+    expect(resolveAttachments([outside], { baseDir })).toEqual([outside]);
   });
 
   it("confines what arrived inside a collaboration message", () => {
     // The message text decides which local file leaves this machine, so it can
     // only name what its sender could already reach.
-    const roots = ["D:\\repo", "D:\\app\\data\\a2a\\files\\root-1"];
-    expect(resolveAttachments(["D:\\repo\\docs\\PLAN.md"], { baseDir: "D:\\repo", allowedRoots: roots }))
-      .toEqual(["D:\\repo\\docs\\PLAN.md"]);
-    expect(() => resolveAttachments(["C:\\Users\\me\\.ssh\\id_rsa"], { baseDir: "D:\\repo", allowedRoots: roots }))
+    const roots = [baseDir, path.resolve(baseDir, "../app/data/a2a/files/root-1")];
+    expect(resolveAttachments([plan], { baseDir, allowedRoots: roots })).toEqual([plan]);
+    expect(() => resolveAttachments([outside], { baseDir, allowedRoots: roots }))
       .toThrow(AttachmentError);
     // Including by climbing out of an allowed root.
-    expect(() => resolveAttachments(["D:\\repo\\..\\other\\x.md"], { baseDir: "D:\\repo", allowedRoots: roots }))
+    expect(() => resolveAttachments(["../other/x.md"], { baseDir, allowedRoots: roots }))
       .toThrow(AttachmentError);
   });
 });

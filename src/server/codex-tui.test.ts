@@ -280,8 +280,20 @@ describe("hook commands Codex can actually run", () => {
     await expect(resolveHookCommandPaths(script, node)).resolves.toEqual({ node, script });
   });
 
-  it.skipIf(process.platform === "win32")("still diagnoses unsupported spaced paths on other platforms", async () => {
-    await expect(resolveHookCommandPaths("/tmp/a b/hook.mjs", "/usr/bin/node")).rejects.toThrow("CODEX_HOOK_PATH_HAS_SPACES");
+  it.skipIf(process.platform === "win32")("will not reuse a hook alias pointing at another script", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "promptor-alias-"));
+    try {
+      vi.stubEnv("TMPDIR", root);
+      const script = path.join(root, "a b", "hook.mjs");
+      const alias = await spaceFreePath(script);
+      expect(await spaceFreePath(script)).toBe(alias);
+      await fs.unlink(alias!);
+      await fs.symlink("/other/script", alias!);
+      await expect(spaceFreePath(script)).rejects.toThrow("CODEX_HOOK_ALIAS_UNSAFE");
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it.runIf(process.platform === "win32").each([
@@ -301,7 +313,7 @@ describe("hook commands Codex can actually run", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
-  it.runIf(process.platform === "win32")("runs new and resumed session hooks with spaced paths and no 8.3 aliases", async () => {
+  it("runs new and resumed session hooks with spaced paths and no 8.3 aliases", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "promptor-hook-no83-"));
     const nodeDir = path.join(root, "Program Files");
     const project = path.join(root, "Promptor's 中文 & test");
@@ -318,15 +330,17 @@ describe("hook commands Codex can actually run", () => {
     try {
       // A directory junction gives the real node.exe a spaced name without
       // copying it, requiring symlink privileges, or changing NTFS settings.
-      await fs.symlink(path.dirname(process.execPath), nodeDir, "junction");
+      const windows = process.platform === "win32";
+      if (!windows) vi.stubEnv("TMPDIR", root);
+      await fs.symlink(path.dirname(process.execPath), nodeDir, windows ? "junction" : "dir");
       junction = true;
       await fs.mkdir(project);
       await fs.mkdir(cwd);
       await fs.copyFile(new URL("../../scripts/codex-hook.mjs", import.meta.url), script);
       const node = path.join(nodeDir, path.basename(process.execPath));
       const shortPath = async (value: string) => /\s/u.test(value) ? null : value;
-      const paths = await resolveHookCommandPaths(script, node, shortPath);
-      expect(paths.powershell).toBeTruthy();
+      const paths = await resolveHookCommandPaths(script, node, windows ? shortPath : spaceFreePath);
+      expect(Boolean(paths.powershell)).toBe(windows);
       await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Test hook has no loopback port");
@@ -371,6 +385,7 @@ describe("hook commands Codex can actually run", () => {
       expect(seen).toHaveLength(2);
     } finally {
       if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+      vi.unstubAllEnvs();
       if (junction) await fs.unlink(nodeDir);
       await rm(root, { recursive: true, force: true });
     }
