@@ -21,6 +21,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   await rm(temp, { recursive: true, force: true });
 });
@@ -60,6 +61,16 @@ function launch(...args: string[]) {
 }
 
 describe("cross-platform startup", () => {
+  it("treats missing Git as an optional update failure", async () => {
+    await fixture();
+    const updater = await import(pathToFileURL(path.join(source, "scripts/startup-update.mjs")).href);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("PATH", temp);
+    expect(updater.applyDownloadedUpdate(checkout)).toBe(false);
+    await updater.fetchAfterStart(checkout);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Git unavailable"));
+  }, 15_000);
+
   it("fails closed for missing build output, a failed forced build and conflicting options", async () => {
     await fixture();
     expect(() => launch("--force", "--no-build")).toThrow(/Usage: node start.mjs/);

@@ -3,17 +3,23 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 function git(root, ...args) {
-  const result = spawnSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  // Only local operations before startup, even in a partial clone. Bound
+  // read-only probes, but never interrupt Git while it writes the checkout.
+  const result = spawnSync("git", args, {
+    cwd: root, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"],
+    env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" },
+    timeout: args[0] === "merge" ? 0 : 2_000,
+  });
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
 const pending = "refs/promptor/downloaded-main";
 
 function tracksMain(root) {
-  return git(root, "branch", "--show-current") === "main"
-    && git(root, "rev-parse", "--abbrev-ref", "@{upstream}") === "origin/main";
+  return git(root, "rev-parse", "--abbrev-ref", "HEAD", "@{upstream}")?.replaceAll("\r", "") === "main\norigin/main";
 }
 
 function fetchMain(root, timeoutMs) {
@@ -59,6 +65,21 @@ export async function fetchAfterStart(root, timeoutMs = 10_000) {
   console.log(`Update downloaded (${next.slice(0, 7)}). It will be applied on the next clean start.`);
 }
 
+// The Unix launcher can exit as soon as the URL is printed. A short-lived
+// helper owns the deadline and Git processes, never the serving event loop.
+export function checkInBackground(root) {
+  if (!existsSync(path.join(root, ".git"))) return;
+  const worker = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
+    cwd: root, detached: true, windowsHide: true, stdio: ["ignore", "inherit", "inherit"],
+  });
+  worker.on("error", () => console.warn("Could not start the update check."));
+  worker.unref();
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await fetchAfterStart(process.cwd()).catch(() => console.warn("Update check failed. Codex Promptor is still running."));
+}
+
 export function applyDownloadedUpdate(root) {
   const skip = reason => {
     console.warn(`Update skipped: ${reason}. Starting the local version.`);
@@ -66,9 +87,9 @@ export function applyDownloadedUpdate(root) {
   };
   if (!existsSync(path.join(root, ".git"))) return false; // ZIP or source export
   const next = git(root, "rev-parse", "--verify", pending);
-  if (!next || !tracksMain(root)) return false;
+  if (!next) return false;
   const head = git(root, "rev-parse", "HEAD");
-  if (head === next || next !== git(root, "rev-parse", "origin/main")) return false;
+  if (!head || head === next || !tracksMain(root) || next !== git(root, "rev-parse", "origin/main")) return false;
   if (git(root, "merge-base", "--is-ancestor", head, next) === null) return skip("local main is ahead or has diverged");
   if (git(root, "status", "--porcelain", "--untracked-files=no") !== "") return skip("local changes or unreadable working tree");
   if (git(root, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", next) === null) {

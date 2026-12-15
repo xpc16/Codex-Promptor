@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { applyDownloadedUpdate, fetchAfterStart } from "./scripts/startup-update.mjs";
+import { applyDownloadedUpdate, checkInBackground } from "./scripts/startup-update.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const entry = path.join(root, "dist/server/main.js");
@@ -95,7 +95,7 @@ function readyUrl() {
   return readFileSync(log, "utf8").match(/^Codex Promptor ready: (http:\/\/127\.0\.0\.1:\d+\/)$/m)?.[1];
 }
 
-async function startBackground(shortcut, openPage) {
+async function startBackground() {
   mkdirSync("logs", { recursive: true });
   if (existsSync(log)) renameSync(log, "logs/promptor.previous.log");
   const fd = openSync(log, "w");
@@ -115,11 +115,21 @@ async function startBackground(shortcut, openPage) {
     const url = readyUrl();
     if (url) {
       console.log(`Codex Promptor ready: ${url}\nBackground pid ${child.pid}. Log: ${log}. Stop: node start.mjs stop`);
-      if (shortcut) openPage(url);
-      return true;
+      return url;
     }
   }
   console.log(`Codex Promptor is still starting (pid ${child.pid}); see ${log}.`);
+}
+
+// A foreground server has no background pid file. Don't update files or
+// reinstall dependencies under it if someone clicks the shortcut twice.
+async function existingPage() {
+  const port = Number(process.env.PORT ?? 4317);
+  if (!port) return;
+  const url = `http://127.0.0.1:${port}/`;
+  const page = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(1500) })
+    .then(response => response.ok ? response.text() : "").catch(() => "");
+  if (page.includes("<title>Codex Promptor</title>")) return url;
 }
 
 async function main() {
@@ -132,51 +142,38 @@ async function main() {
   const extra = windows ? [] : [path.join(homedir(), ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"];
   process.env.PATH = [path.dirname(process.execPath), process.env.PATH, ...extra].filter(Boolean).join(path.delimiter);
 
+  if (action === "stop") return stop(backgroundPid());
+  if (action === "restart") await stop(backgroundPid());
   const pid = backgroundPid();
-  if (action === "stop" || (action === "restart" && pid)) {
-    await stop(pid);
-    if (action === "stop") return;
-  } else if (pid) {
-    if (action === "fg") throw new Error(`Already running (pid ${pid}); run node start.mjs stop first.`);
-    const { ensureShortcut, openPage } = await import("./scripts/launcher-shortcut.mjs");
-    ensureShortcut(root);
-    console.log(`Codex Promptor is already running (pid ${pid}).`);
-    if (shortcut && existsSync(log)) openPage(readyUrl());
-    return;
-  }
-  // A foreground server has no background pid file. Do not update or
-  // reinstall dependencies under it if someone launches a second time.
-  if (Number(process.env.PORT ?? 4317) > 0) {
-    const url = `http://127.0.0.1:${Number(process.env.PORT ?? 4317)}/`;
-    const page = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(1500) })
-      .then(response => response.ok ? response.text() : "").catch(() => "");
-    if (page.includes("<title>Codex Promptor</title>")) {
-      const { ensureShortcut, openPage } = await import("./scripts/launcher-shortcut.mjs");
-      ensureShortcut(root);
-      console.log(`Codex Promptor is already running: ${url}`);
-      if (shortcut || (windows && process.env.CODEX_PROMPTOR_OPEN !== "0")) openPage(url);
-      return;
-    }
-  }
+  if (pid && action === "fg") throw new Error(`Already running (pid ${pid}); run node start.mjs stop first.`);
+  const existing = pid && existsSync(log) ? readyUrl() : await existingPage();
   // Load the updated entry and its helpers in this process, exactly once.
   // A foreground server must keep receiving Ctrl+C directly.
-  if (update && !new URL(import.meta.url).search && applyDownloadedUpdate(root)) {
+  if (!pid && !existing && update && !new URL(import.meta.url).search && applyDownloadedUpdate(root)) {
     return import("./start.mjs?updated");
+  }
+  const { ensureShortcut, openPage } = await import("./scripts/launcher-shortcut.mjs");
+  if (pid || existing) {
+    ensureShortcut(root);
+    console.log(`Codex Promptor is already running: ${existing ?? "pid " + pid}`);
+    if (shortcut || (windows && process.env.CODEX_PROMPTOR_OPEN !== "0")) openPage(existing);
+    return;
   }
   if (!windows && !process.env.PATH.split(":").some(dir => existsSync(path.join(dir, "pwsh")))) {
     console.warn("PowerShell 7 (pwsh) was not found. Install it before opening a terminal.");
   }
   await prepare(build);
-  const { ensureShortcut, openPage } = await import("./scripts/launcher-shortcut.mjs");
   ensureShortcut(root);
   exportSessionsOnce();
   if (!windows && action !== "fg") {
-    if (!await startBackground(shortcut, openPage)) return;
+    const url = await startBackground();
+    if (!url) return;
+    if (shortcut) openPage(url);
   } else {
     // Import resolves after app.listen; Ctrl+C goes straight to the server.
     await import(pathToFileURL(entry).href);
   }
-  if (update) await fetchAfterStart(root);
+  if (update) checkInBackground(root);
 }
 
 try { await main(); }
