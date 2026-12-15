@@ -21,7 +21,7 @@ import { StorageService } from "./storage.js";
  */
 
 const REPO = path.resolve(import.meta.dirname, "..", "..");
-const DOC = path.join(REPO, "docs", "TRAFFIC_OPTIMIZATION.md");
+const DOC = path.join(REPO, "docs", "IMPLEMENTATION_SPEC.md");
 
 const temporaryRoots: string[] = [];
 afterEach(async () => {
@@ -52,27 +52,27 @@ describe("a Markdown link to a document in this repository", () => {
     // reader who clicked one lost the conversation they were reading. A final
     // answer has no site to be relative to -- it describes a workspace -- so
     // the bare form is read as the file it names.
-    expect(extractDocumentTarget("docs/TRAFFIC_OPTIMIZATION.md")).toMatchObject({
+    expect(extractDocumentTarget("docs/IMPLEMENTATION_SPEC.md")).toMatchObject({
       kind: "local-file",
-      path: "docs/TRAFFIC_OPTIMIZATION.md",
-      displayName: "TRAFFIC_OPTIMIZATION.md",
+      path: "docs/IMPLEMENTATION_SPEC.md",
+      displayName: "IMPLEMENTATION_SPEC.md",
     });
 
-    expect(extractDocumentTarget("./docs/TRAFFIC_OPTIMIZATION.md")).toMatchObject({
+    expect(extractDocumentTarget("./docs/IMPLEMENTATION_SPEC.md")).toMatchObject({
       kind: "local-file",
-      path: "./docs/TRAFFIC_OPTIMIZATION.md",
-      displayName: "TRAFFIC_OPTIMIZATION.md",
+      path: "./docs/IMPLEMENTATION_SPEC.md",
+      displayName: "IMPLEMENTATION_SPEC.md",
     });
-    expect(extractDocumentTarget(DOC)).toMatchObject({ kind: "local-file", displayName: "TRAFFIC_OPTIMIZATION.md" });
-    expect(extractDocumentTarget("./docs/TRAFFIC_OPTIMIZATION.md#4-优化方案").fragment).toBe("4-优化方案");
+    expect(extractDocumentTarget(DOC)).toMatchObject({ kind: "local-file", displayName: "IMPLEMENTATION_SPEC.md" });
+    expect(extractDocumentTarget("./docs/IMPLEMENTATION_SPEC.md#6-应用生命周期").fragment).toBe("6-应用生命周期");
   });
 
   it("opens through the viewer and reads back byte-for-byte", async () => {
     const { tab, documents } = await tabInRepo();
     const onDisk = await fs.readFile(DOC);
 
-    const opened = await documents.open({ tabId: tab.id, href: "./docs/TRAFFIC_OPTIMIZATION.md" });
-    expect(opened).toMatchObject({ name: "TRAFFIC_OPTIMIZATION.md", kind: "markdown", encoding: "utf-8" });
+    const opened = await documents.open({ tabId: tab.id, href: "./docs/IMPLEMENTATION_SPEC.md" });
+    expect(opened).toMatchObject({ name: "IMPLEMENTATION_SPEC.md", kind: "markdown", encoding: "utf-8" });
     expect(opened.size).toBe(onDisk.length);
 
     const chunks: Buffer[] = [];
@@ -91,15 +91,15 @@ describe("a Markdown link to a document in this repository", () => {
     const { tab, documents } = await tabInRepo();
 
     const byAbsolute = await documents.open({ tabId: tab.id, href: DOC });
-    const byRelative = await documents.open({ tabId: tab.id, href: "./docs/TRAFFIC_OPTIMIZATION.md" });
+    const byRelative = await documents.open({ tabId: tab.id, href: "./docs/IMPLEMENTATION_SPEC.md" });
     // Same file, so the same content-addressed id -- otherwise the browser
     // would cache the same bytes twice under two URLs.
     expect(byAbsolute.docId).toBe(byRelative.docId);
 
-    // This document links to its siblings; following one has to resolve
+    // Both fixtures ship with a clean clone. A sibling link must resolve
     // against the document's own directory, not the tab's working directory.
-    const sibling = await documents.open({ tabId: tab.id, parentDocId: byRelative.docId, href: "./END_TO_END_ENCRYPTION.md" });
-    expect(sibling.name).toBe("END_TO_END_ENCRYPTION.md");
+    const sibling = await documents.open({ tabId: tab.id, parentDocId: byRelative.docId, href: "./FRIEND_ONBOARDING.md" });
+    expect(sibling.name).toBe("FRIEND_ONBOARDING.md");
   });
 
   it("refuses a path that climbs out of every authorized root", async () => {
