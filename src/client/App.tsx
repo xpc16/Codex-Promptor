@@ -18,9 +18,8 @@ import type { AgentProvider, AnswerRecord, Group, IndexFile, PromptRecord, Runti
 import type { A2aRootSummary } from "../shared/a2a.js";
 import { extractDocumentTarget, isLoopbackHostname } from "../shared/document-link.js";
 import { randomPassphrase } from "../shared/e2ee-keys.js";
-import { deriveSessionKey } from "./e2ee-client.js";
 import { KEY_CHANGED_CLOSE_CODE } from "../shared/e2ee-handshake.js";
-import { applyRequirement, attachSocket, e2eeState, gateReceive, gateSend, noteSocketClosed, observeE2ee, useKey, type E2eeState } from "./e2ee-gate.js";
+import { applyRequirement, attachSocket, e2eeState, gateReceive, gateSend, noteSocketClosed, observeE2ee, type E2eeState } from "./e2ee-gate.js";
 import type { RuntimeDelta } from "../shared/runtime-delta.js";
 import { PROJECTION_VIEWPORT_ROWS, type TerminalScreenFrame, type TerminalTransportMode } from "../shared/terminal-protocol.js";
 import { DOCUMENT_RAW_CATCH_UP_BYTES } from "../shared/document-protocol.js";
@@ -275,6 +274,11 @@ export function App() {
     }
   }, [adoptIndex, markRecentCompletion]);
 
+  const loadFederation = useCallback(async () => {
+    // The directory is encrypted too. Without it, no member can load its own saved key.
+    try { applyFederation(await api<FederationView>("/api/federation")); } catch { /* older server or offline */ }
+  }, [applyFederation]);
+
   const refresh = useCallback(async () => {
     try {
       const data = await api<{ index: IndexFile | null; activities: Record<string, TabActivitySummary> | null; app: any; e2ee?: { required: boolean; fingerprint?: string; salt?: string; iterations?: number } }>("/api/bootstrap");
@@ -287,19 +291,19 @@ export function App() {
       else if (e2eeState().proved) adoptNavigation(await api("/api/navigation"));
       setService(data.app);
       setError(null);
-      // A server without federation answers 404 here; that is the same as off.
-      try { applyFederation(await api<FederationView>("/api/federation")); } catch { /* off */ }
+      if (!data.e2ee?.required || e2eeState().proved) await loadFederation();
     } catch (reason) { setError(reason); }
-  }, [adoptNavigation, applyFederation]);
+  }, [adoptNavigation, loadFederation]);
 
   useEffect(() => { void refresh(); }, [refresh]);
   // The moment a key is proved, read what bootstrap withheld. The navigation
   // socket also replays the index then, but the queue lights have only this.
   useEffect(() => {
     if (!e2ee.required || !e2ee.proved) return;
+    void loadFederation();
     api<{ index: IndexFile; activities: Record<string, TabActivitySummary> }>("/api/navigation")
       .then(adoptNavigation, (reason) => setError(reason));
-  }, [e2ee.required, e2ee.proved, adoptNavigation]);
+  }, [e2ee.required, e2ee.proved, adoptNavigation, loadFederation]);
   // Off the critical path, but not left until the reader scrolls to an
   // answer: asked for once the page is painted and usable.
   useEffect(() => { preloadMarkdownView(); }, []);
@@ -743,7 +747,7 @@ export function App() {
     <p role={error ? "alert" : undefined}>{error ? i18n.errorText(error) : t("app.loading")}</p>
     <button onClick={() => void refresh()}>{t("action.retry")}</button>
     {/* Nothing to show until the key is proved: the list itself is sealed. */}
-    {e2ee.required && !e2ee.proved && kdf && <E2eeUnlock state={e2ee} kdf={kdf} onError={setError} />}
+    {e2ee.required && !e2ee.proved && kdf && <E2eeUnlock state={e2ee} onError={setError} onUnlock={unlockAll} />}
   </div></I18nContext.Provider>;
 
   return <I18nContext.Provider value={i18n}><div className="app-shell" ref={appShellRef} data-mobile-pane={mobilePane}>
@@ -802,8 +806,8 @@ export function App() {
     <main className="workspace" aria-label={t("aria.conversationPage")}>
       {Boolean(error) && <div className="toast error-toast">{i18n.errorText(error)}<button onClick={() => setError(null)}>×</button></div>}
       {notice && <div className="toast notice-toast" role="status">{notice}<button onClick={() => setNotice(null)}>×</button></div>}
-      {e2ee.required && !e2ee.proved && kdf && <E2eeUnlock state={e2ee} kdf={kdf} onError={setError} onUnlock={unlockAll} />}
-      {unlockDeviceId && unlockTarget?.kdf && <E2eeUnlock state={unlockTarget.e2ee} kdf={unlockTarget.kdf} title={t("e2ee.unlockDevice", { name: devicesListed.find((device) => device.id === unlockDeviceId)?.name ?? "" })} onError={setError} onUnlock={unlockAll} onCancel={() => setUnlockDeviceId(null)} />}
+      {e2ee.required && !e2ee.proved && kdf && <E2eeUnlock state={e2ee} onError={setError} onUnlock={unlockAll} />}
+      {unlockDeviceId && unlockTarget?.kdf && <E2eeUnlock state={unlockTarget.e2ee} title={t("e2ee.unlockDevice", { name: devicesListed.find((device) => device.id === unlockDeviceId)?.name ?? "" })} onError={setError} onUnlock={unlockAll} onCancel={() => setUnlockDeviceId(null)} />}
       {remoteDevices.map((entry) => <RemoteDeviceSync key={entry.id} device={deviceFor(entry.id)} online={entry.online} onChange={updateRemote} onCompletion={markRecentCompletion} onError={setError} />)}
       {retainedTabs.map(({ key, device, tab }) => {
         // Each view takes its machine from context for its whole life.
@@ -1035,13 +1039,12 @@ function DevicesIcon() {
  * of the page legible, and asking for it after the terminal has failed to load
  * would present a key problem as a connection problem.
  */
-function E2eeUnlock({ state, kdf, onError, title, onUnlock, onCancel }: {
+function E2eeUnlock({ state, onError, title, onUnlock, onCancel }: {
   state: E2eeState;
-  kdf: { salt: string; iterations: number };
   onError: (error: unknown) => void;
   title?: string;
   /** Tries the passphrase on every machine waiting for one; false when none took it. */
-  onUnlock?: (passphrase: string) => Promise<boolean>;
+  onUnlock: (passphrase: string) => Promise<boolean>;
   onCancel?: () => void;
 }) {
   const { t } = useI18n();
@@ -1055,14 +1058,9 @@ function E2eeUnlock({ state, kdf, onError, title, onUnlock, onCancel }: {
     try {
       // Deriving takes a moment by design; the button says so rather than
       // looking stuck.
-      if (onUnlock) {
-        const opened = await onUnlock(value.trim());
-        setMismatch(!opened);
-        if (opened) setValue("");
-      } else {
-        await useKey(await deriveSessionKey(value.trim(), kdf.salt, kdf.iterations));
-        setValue("");
-      }
+      const opened = await onUnlock(value.trim());
+      setMismatch(!opened);
+      if (opened) setValue("");
     } catch (reason) { onError(reason); }
     finally { setWorking(false); }
   };

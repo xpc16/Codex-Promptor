@@ -169,11 +169,16 @@ async function database(): Promise<IDBDatabase> {
 async function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T | null> {
   try {
     const db = await database();
-    return await new Promise<T | null>((resolve) => {
-      const request = run(db.transaction(KEY_STORE, mode).objectStore(KEY_STORE));
-      request.onsuccess = () => resolve(request.result ?? null);
-      request.onerror = () => resolve(null);
-    });
+    try {
+      return await new Promise<T | null>((resolve) => {
+        const tx = db.transaction(KEY_STORE, mode);
+        const request = run(tx.objectStore(KEY_STORE));
+        tx.oncomplete = () => resolve(request.result ?? null);
+        tx.onabort = () => resolve(null);
+      });
+    } finally {
+      db.close();
+    }
   } catch {
     // A private window, blocked site data, or no IndexedDB at all. The reader
     // types the passphrase again next time, which is worse but not broken.
@@ -195,7 +200,7 @@ export async function recallKey(fingerprint: string | null): Promise<SessionKey 
   const usable = (stored: SessionKey | null) => Boolean(stored?.master) && typeof stored?.fingerprint === "string";
   if (fingerprint) {
     const byFingerprint = await transact<SessionKey>("readonly", (store) => store.get(`fp:${fingerprint}`) as IDBRequest<SessionKey>);
-    if (byFingerprint && usable(byFingerprint)) return byFingerprint;
+    if (byFingerprint && byFingerprint.fingerprint === fingerprint && usable(byFingerprint)) return byFingerprint;
   }
   const legacy = await transact<SessionKey>("readonly", (store) => store.get(KEY_RECORD) as IDBRequest<SessionKey>);
   if (!legacy || !usable(legacy)) return null;

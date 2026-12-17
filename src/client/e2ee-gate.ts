@@ -54,6 +54,8 @@ type Waiting = { socket: GateSocket; challenge: HandshakeChallenge };
  */
 type SocketState = {
   challenge: HandshakeChallenge | null;
+  /** A late ready from an older connection must not confirm a replacement key. */
+  answeredWith: SessionKey | null;
   wire: ClientWire | null;
   /** The dictionary digest this page put in its proof, so `ready` can be checked against it. */
   offeredDictionary: string | null;
@@ -109,6 +111,7 @@ export class E2eeGate {
   private readonly sockets = new WeakMap<object, SocketState>();
   private state: E2eeState = { required: false, fingerprint: null, proved: false, rejected: false };
   private key: SessionKey | null = null;
+  private rememberOnProof = false;
   /**
    * Challenges that arrived before there was a key to answer them with.
    *
@@ -123,7 +126,7 @@ export class E2eeGate {
 
   private stateFor(socket: GateSocket): SocketState {
     let entry = this.sockets.get(socket as object);
-    if (!entry) { entry = { challenge: null, wire: null, offeredDictionary: null, onReady: null }; this.sockets.set(socket as object, entry); }
+    if (!entry) { entry = { challenge: null, answeredWith: null, wire: null, offeredDictionary: null, onReady: null }; this.sockets.set(socket as object, entry); }
     return entry;
   }
 
@@ -194,6 +197,7 @@ export class E2eeGate {
   async applyRequirement(requirement: E2eeRequirement | undefined): Promise<void> {
     if (!requirement?.required) {
       this.key = null;
+      this.rememberOnProof = false;
       this.waiting = [];
       this.publish({ required: false, fingerprint: null, proved: false, rejected: false });
       return;
@@ -202,11 +206,26 @@ export class E2eeGate {
     // Encryption is on, so there will be a challenge; start fetching the codec
     // now rather than when the challenge is waiting on it.
     void loadCodec().then((loaded) => { codec = loaded; });
-    if (this.key && fingerprint && this.key.fingerprint !== fingerprint) this.key = null;
-    if (!this.key) this.key = await recallKey(fingerprint);
-    this.publish({ required: true, fingerprint, rejected: false });
+    this.requireFingerprint(fingerprint);
+    if (!this.key) {
+      const stored = await recallKey(fingerprint);
+      // The user may have unlocked this device or its key may have changed
+      // while IndexedDB was opening.
+      if (this.key || !this.state.required || this.state.fingerprint !== fingerprint) return;
+      this.key = stored;
+    }
     // A remembered key still has to prove itself; it is only a candidate.
     if (this.key) await this.answerWaiting();
+  }
+
+  private requireFingerprint(fingerprint: string | null): void {
+    if (fingerprint && this.key && this.key.fingerprint !== fingerprint) {
+      this.key = null;
+      this.rememberOnProof = false;
+    }
+    if (this.state.required && this.state.fingerprint === fingerprint) return;
+    if (fingerprint) this.waiting = this.waiting.filter((entry) => entry.challenge.fingerprint === fingerprint);
+    this.publish({ required: true, fingerprint, proved: false, rejected: false });
   }
 
   /**
@@ -227,6 +246,7 @@ export class E2eeGate {
     for (let index = 0; index < pending.length; index += 1) {
       const entry = pending[index]!;
       const answer = await answerChallenge(key, entry.challenge);
+      if (this.key !== key) return;
       // Any challenge that cannot be answered means this key does not work.
       // Trying to tell a wrong key from a stale challenge by fingerprint cannot
       // be done -- a wrong passphrase derives a fingerprint that matches neither
@@ -243,7 +263,10 @@ export class E2eeGate {
         return;
       }
       const offered = await dictionaryToOffer(entry.challenge);
-      this.stateFor(entry.socket).offeredDictionary = offered;
+      if (this.key !== key) return;
+      const socketState = this.stateFor(entry.socket);
+      socketState.answeredWith = key;
+      socketState.offeredDictionary = offered;
       const proof: HandshakeProof = { ...answer, ...(offered ? { dictionary: offered } : {}) } as HandshakeProof;
       // It can close between the check above and here; one dead socket must not
       // decide anything for the others.
@@ -258,13 +281,9 @@ export class E2eeGate {
    */
   async useKey(next: SessionKey, remember = true): Promise<void> {
     this.key = next;
+    this.rememberOnProof = remember;
     this.publish({ rejected: false });
-    // Answered before it is stored, and stored without being waited on. Proving
-    // is what the reader is waiting for; remembering is a convenience for next
-    // time, and IndexedDB can be blocked or absent -- in a private window, or
-    // behind another tab holding the database -- in ways that never resolve.
     await this.answerWaiting();
-    if (remember) void rememberKey(next);
   }
 
   /**
@@ -274,8 +293,9 @@ export class E2eeGate {
   async dropKey(): Promise<void> {
     const fingerprint = this.key?.fingerprint ?? this.state.fingerprint;
     this.key = null;
-    await forgetKey(fingerprint);
+    this.rememberOnProof = false;
     this.publish({ proved: false, rejected: true });
+    await forgetKey(fingerprint);
   }
 
   /**
@@ -288,23 +308,29 @@ export class E2eeGate {
     if (message?.type === HANDSHAKE_READY) {
       // The only place a page learns its key is the right one, and the last
       // frame on this socket that is not sealed.
-      this.publish({ proved: true, rejected: false });
       const entry = this.stateFor(socket);
-      if (this.key && entry.challenge) {
-        const keys = await connectionWireKeys(this.key.master, decodeBase64(entry.challenge.connectionSalt));
-        // The dictionary is on only when the server confirmed the very digest
-        // this page offered. Anything else -- a confirmation nobody asked for,
-        // a different digest -- is treated as none.
-        const confirmed = (message as HandshakeReady).dictionary;
-        const dictionary = entry.offeredDictionary && confirmed === entry.offeredDictionary && codec ? DICTIONARY_D1 : null;
-        entry.wire = new ClientWire(socket, keys.toClient, keys.toServer, { codec, dictionary });
+      if (!this.key || entry.answeredWith !== this.key || !entry.challenge) return true;
+      entry.answeredWith = null;
+      // Only the first successful handshake writes a newly typed key. Never
+      // block the connection on browser storage, or persist rejected input.
+      if (this.rememberOnProof) {
+        this.rememberOnProof = false;
+        void rememberKey(this.key);
       }
+      this.publish({ proved: true, rejected: false });
+      const keys = await connectionWireKeys(this.key.master, decodeBase64(entry.challenge.connectionSalt));
+      // The dictionary is on only when the server confirmed the very digest
+      // this page offered. Anything else -- a confirmation nobody asked for,
+      // a different digest -- is treated as none.
+      const confirmed = (message as HandshakeReady).dictionary;
+      const dictionary = entry.offeredDictionary && confirmed === entry.offeredDictionary && codec ? DICTIONARY_D1 : null;
+      entry.wire = new ClientWire(socket, keys.toClient, keys.toServer, { codec, dictionary });
       entry.onReady?.();
       return true;
     }
     if (message?.type !== HANDSHAKE_CHALLENGE) return false;
     if (!challengeIsWellFormed(message)) return true;
-    this.publish({ required: true, fingerprint: message.fingerprint });
+    this.requireFingerprint(message.fingerprint);
     this.stateFor(socket).challenge = message;
     this.waiting = [...this.waiting.filter((entry) => entry.socket !== socket && isOpen(entry.socket)), { socket, challenge: message }];
     await this.answerWaiting();

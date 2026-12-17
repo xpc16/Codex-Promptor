@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeBase64 } from "../shared/e2ee-keys.js";
 import { HANDSHAKE_READY, handshakeAad } from "../shared/e2ee-handshake.js";
 import { deriveMasterKey, fingerprintOf, subKey } from "../server/e2ee-key-material.js";
 import { handshakeAnswered, open, seal, startHandshake } from "../server/e2ee-session.js";
 import { answerChallenge, deriveSessionKey } from "./e2ee-client.js";
-import { applyRequirement, attachSocket, e2eeState, gateReceive, gateSend, handleGateMessage, noteSocketClosed, useKey } from "./e2ee-gate.js";
+import * as keyStore from "./e2ee-client.js";
+import { E2eeGate, applyRequirement, attachSocket, e2eeState, gateReceive, gateSend, handleGateMessage, noteSocketClosed, useKey } from "./e2ee-gate.js";
 import { DICTIONARY_FAILED_CLOSE_CODE } from "./e2ee-wire.js";
 import { loadCodec } from "./e2ee-codec.js";
 import { DICTIONARY_D1, DICTIONARY_DIGEST } from "../shared/e2ee-dictionary.js";
@@ -149,6 +150,67 @@ describe("the gate, on a key that has not proved itself", () => {
     expect(e2eeState().proved).toBe(false);
     await handleGateMessage(peer, { type: HANDSHAKE_READY });
     expect(e2eeState().proved).toBe(true);
+  });
+});
+
+describe("remembering a device's verified key", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  const deviceKey = async (phrase: string) => {
+    const salt = randomBytes(16);
+    const master = await deriveMasterKey(phrase, salt, 1_000);
+    const key = await deriveSessionKey(phrase, salt.toString("base64"), 1_000);
+    return { key, challenge: () => startHandshake(master, key.fingerprint).message };
+  };
+
+  it("stores each verified key once, never a rejected or unconfirmed candidate", async () => {
+    const remember = vi.spyOn(keyStore, "rememberKey").mockResolvedValue(undefined);
+    const a = await deviceKey("first");
+    const b = await deviceKey("second");
+    const wrong = await deviceKey("incorrect");
+    for (const device of [a, b]) {
+      const gate = new E2eeGate();
+      const nav = { send: vi.fn() };
+      const terminal = { send: vi.fn() };
+      await gate.handleMessage(nav, device.challenge());
+      await gate.useKey(wrong.key);
+      expect(remember).not.toHaveBeenCalledWith(wrong.key);
+      await gate.useKey(device.key);
+      await gate.handleMessage(terminal, device.challenge());
+      expect(remember).not.toHaveBeenCalledWith(device.key);
+      await gate.handleMessage(nav, { type: HANDSHAKE_READY });
+      await gate.handleMessage(terminal, { type: HANDSHAKE_READY });
+      expect(gate.e2eeState().proved).toBe(true);
+    }
+    expect(remember.mock.calls).toEqual([[a.key], [b.key]]);
+  });
+
+  it("requires a fresh proof on rotation and ignores a late ready from the old socket", async () => {
+    const remember = vi.spyOn(keyStore, "rememberKey").mockResolvedValue(undefined);
+    const a = await deviceKey("before");
+    const b = await deviceKey("after");
+    const gate = new E2eeGate();
+    const nav = { send: vi.fn() };
+    const old = { send: vi.fn() };
+    await gate.useKey(a.key);
+    await gate.handleMessage(nav, a.challenge());
+    await gate.handleMessage(old, a.challenge());
+    await gate.handleMessage(nav, { type: HANDSHAKE_READY });
+    await gate.applyRequirement({ required: true, fingerprint: b.key.fingerprint });
+    expect(gate.e2eeState().proved).toBe(false);
+    await gate.useKey(b.key);
+    await gate.handleMessage(old, { type: HANDSHAKE_READY });
+    expect(gate.e2eeState().proved).toBe(false);
+    expect(remember.mock.calls).toEqual([[a.key]]);
+  });
+
+  it("does not let a slow lookup overwrite a key entered in the meantime", async () => {
+    const { key } = await deviceKey("login");
+    vi.spyOn(keyStore, "recallKey").mockResolvedValueOnce(null);
+    const gate = new E2eeGate();
+    const loading = gate.applyRequirement({ required: true, fingerprint: key.fingerprint });
+    await Promise.all([loading, gate.useKey(key)]);
+    expect(gate.currentKey()).toBe(key);
   });
 });
 
