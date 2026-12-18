@@ -2812,6 +2812,8 @@ function TerminalPanel({ tabId, provider, runtime, theme, active, closed, offlin
           <select aria-label={t("terminal.keyInput")} defaultValue="" disabled={closed || offline || !connected || documentVisible} onChange={(event) => { sendTerminalShortcut(event.currentTarget.value); event.currentTarget.value = ""; }}>
             <option value="">{t("terminal.keyInput")}</option>
             <option value="shift-tab">Shift+Tab</option>
+            <option value="shift-left">Shift+←</option>
+            <option value="shift-up">Shift+↑</option>
             <option value="escape-twice">Esc*2</option>
             <option value="escape">Esc</option>
             <option value="tab">Tab</option>

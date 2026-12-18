@@ -1,9 +1,11 @@
-export type TerminalShortcut = "shift-tab" | "escape-twice" | "escape" | "tab" | "alt-up";
+export type TerminalShortcut = "shift-tab" | "shift-left" | "shift-up" | "escape-twice" | "escape" | "tab" | "alt-up";
 
 /** Exact VT input emitted by the terminal header's one-click key menu. */
 export function terminalShortcutInput(value: string): string | null {
   switch (value) {
     case "shift-tab": return "\x1b[Z";
+    case "shift-left": return "\x1b[1;2D";
+    case "shift-up": return "\x1b[1;2A";
     case "escape-twice": return "\x1b\x1b";
     case "escape": return "\x1b";
     case "tab": return "\t";
